@@ -27,6 +27,7 @@ add_executable(
 	src/server/runtime.c
 	src/server/handle.c
 	src/server/pty.c
+	src/server/state.c
 
 	src/client/client.c
 	src/client/config.c
@@ -64,6 +65,11 @@ if(BUILD_TESTING)
     add_executable(config_test tests/config_test.cpp src/client/config.c src/client/keycode.c)
     target_link_libraries(config_test PRIVATE GTest::gtest_main PkgConfig::LUA PkgConfig::LIBUV)
     add_test(NAME config_test COMMAND config_test)
+
+    add_executable(state_test tests/state_test.cpp src/server/state.c src/server/handle.c src/protocol/protocol.c)
+    target_include_directories(state_test PRIVATE src)
+    target_link_libraries(state_test PRIVATE GTest::gtest_main PkgConfig::LIBUV)
+    add_test(NAME state_test COMMAND state_test)
 
     add_executable(keycode_test tests/keycode_test.cpp src/client/keycode.c)
     target_include_directories(keycode_test PRIVATE src)
