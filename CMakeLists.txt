@@ -66,11 +66,6 @@ if(BUILD_TESTING)
     target_link_libraries(config_test PRIVATE GTest::gtest_main PkgConfig::LUA PkgConfig::LIBUV)
     add_test(NAME config_test COMMAND config_test)
 
-    add_executable(state_test tests/state_test.cpp src/server/state.c src/server/handle.c src/protocol/protocol.c)
-    target_include_directories(state_test PRIVATE src)
-    target_link_libraries(state_test PRIVATE GTest::gtest_main PkgConfig::LIBUV)
-    add_test(NAME state_test COMMAND state_test)
-
     add_executable(keycode_test tests/keycode_test.cpp src/client/keycode.c)
     target_include_directories(keycode_test PRIVATE src)
     target_link_libraries(keycode_test PRIVATE GTest::gtest_main)

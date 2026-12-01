@@ -20,8 +20,6 @@ typedef struct {
   uv_write_t rw_req;
 } server_conn;
 
-static server_state runtime_state;
-
 #define GET_CONN(s) ((server_conn *)(s)->data)
 #define SERVER_SIGNAL_COUNT 3
 
@@ -167,7 +165,7 @@ static void server_on_signal(uv_signal_t *signal, int signo) {
 }
 
 int server_runtime_start(char *path) {
-  server_state_init(&runtime_state);
+  server_state_init();
   uv_loop_t *loop = uv_default_loop();
   uv_pipe_t server;
   uv_signal_t signals[SERVER_SIGNAL_COUNT];
@@ -204,8 +202,7 @@ int server_runtime_start(char *path) {
   }
 
   uv_run(loop, UV_RUN_DEFAULT);
-
-  server_state_deinit(&runtime_state);
+  server_state_deinit();
 
   // libuv may already have removed the socket when closing the listener.
   if (unlink(path) < 0 && errno != ENOENT) {
@@ -216,7 +213,7 @@ int server_runtime_start(char *path) {
 
 fail:
   uv_walk(loop, server_close_handle, NULL);
-  server_state_deinit(&runtime_state);
+  server_state_deinit();
 
   return EXIT_FAILURE;
 }
