@@ -1,4 +1,6 @@
 #include "handle.h"
+#include "protocol/protocol.h"
+#include "server/state.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -9,7 +11,7 @@
 #define SESSION_INIT 0xFE
 
 struct server_handle {
-  uint16_t session;
+  session_id session;
   uint16_t phase;
 };
 
@@ -40,12 +42,21 @@ static ssize_t server_handle_send_err(buffer *out, const char *msg) {
   return 0;
 }
 
-bool server_handle_process(server_handle *, msg_tlv *msg, buffer *out) {
+bool server_handle_process(server_handle *self, msg_tlv *msg, buffer *out) {
   syslog(LOG_INFO, "Handling a message: %#02x", msg->tag);
 
   switch (msg->tag) {
   case TAG_SESSION_JOIN: {
-    buffer_push_msg(out, TAG_SESSION_OK);
+    const char *path = (const char *)msg->bytes;
+
+    session_id id = server_state_attach(path);
+
+    if (id) {
+      self->session = id;
+      buffer_push_msg(out, TAG_SESSION_OK);
+    } else {
+      server_handle_send_err(out, "failed to select a session");
+    }
   } break;
 
   case TAG_SESSION_SENDKEYS: {
@@ -57,10 +68,14 @@ bool server_handle_process(server_handle *, msg_tlv *msg, buffer *out) {
         syslog(LOG_INFO, "key sent: %#02x", ch);
       }
     }
+
+    if (self->session) {
+      server_state_sendkeys(self->session, (const char *)msg->bytes, msg->len);
+    }
   } break;
 
   default:
-    server_handle_send_err(out, "improper init message sent");
+    server_handle_send_err(out, "improper message sent");
     syslog(LOG_ERR, "found unhandled tag %#02x", msg->tag);
     break;
   }
