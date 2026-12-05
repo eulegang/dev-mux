@@ -5,6 +5,8 @@
 #include <string.h>
 #include <syslog.h>
 
+#define CONN_CAP 8
+
 static const char *get_base_path(const char *base) {
   char *path = NULL;
   git_repository *repo = NULL;
@@ -30,6 +32,9 @@ static const char *get_base_path(const char *base) {
 
 struct session {
   const char *cwd;
+
+  server_conn *conns[CONN_CAP];
+  u8 conn_count;
 };
 
 session *session_init(const char *path) {
@@ -62,4 +67,31 @@ void session_sendkeys(session *self, const char *buf, u16 len) {
   (void)self;
   (void)buf;
   (void)len;
+}
+
+s32 session_register(session *self, server_conn *conn) {
+  for (size_t i = 0; i < self->conn_count; i++) {
+    if (self->conns[i] == conn) {
+      return 0;
+    }
+  }
+
+  if (self->conn_count >= CONN_CAP) {
+    return -1;
+  }
+
+  self->conns[self->conn_count++] = conn;
+
+  return 0;
+}
+
+s32 session_unregister(session *self, server_conn *conn) {
+  for (size_t i = 0; i < self->conn_count; i++) {
+    if (self->conns[i] == conn) {
+      self->conns[i] = self->conns[--self->conn_count];
+      return 0;
+    }
+  }
+
+  return -1;
 }

@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include "server/runtime.h"
+
 typedef struct session session;
 
 session *session_init(const char *path);
@@ -8,3 +10,6 @@ void session_deinit(session *);
 
 void session_sendkeys(session *, const char *buf, u16 len);
 const char *session_path(session *);
+
+s32 session_register(session *, server_conn *conn);
+s32 session_unregister(session *, server_conn *conn);

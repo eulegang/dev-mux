@@ -107,3 +107,21 @@ s32 server_state_sendkeys(session_id id, const char *buffer, u16 len) {
 
   return 0;
 }
+
+s32 server_state_register(session_id id, server_conn *conn) {
+  session *session = server_state_resolve(id);
+  if (!session) {
+    return -1;
+  }
+
+  return session_register(session, conn);
+}
+
+s32 server_state_unregister(session_id id, server_conn *conn) {
+  session *session = server_state_resolve(id);
+  if (!session) {
+    return -1;
+  }
+
+  return session_unregister(session, conn);
+}

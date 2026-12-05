@@ -21,7 +21,7 @@ server_handle *server_handle_init() {
   if (!self)
     return NULL;
 
-  self->session = 0xFF;
+  self->session = NULL_SESSION;
 
   return self;
 }
@@ -42,7 +42,8 @@ static ssize_t server_handle_send_err(buffer *out, const char *msg) {
   return 0;
 }
 
-bool server_handle_process(server_handle *self, msg_tlv *msg, buffer *out) {
+bool server_handle_process(server_handle *self, server_conn *conn, msg_tlv *msg,
+                           buffer *out) {
   syslog(LOG_INFO, "Handling a message: %#02x", msg->tag);
 
   switch (msg->tag) {
@@ -52,7 +53,13 @@ bool server_handle_process(server_handle *self, msg_tlv *msg, buffer *out) {
     session_id id = server_state_attach(path);
 
     if (id) {
+
+      if (self->session != NULL_SESSION && self->session != id) {
+        server_state_unregister(self->session, conn);
+      }
+
       self->session = id;
+      server_state_register(id, conn);
       buffer_push_msg(out, TAG_SESSION_OK);
     } else {
       server_handle_send_err(out, "failed to select a session");
@@ -81,4 +88,11 @@ bool server_handle_process(server_handle *self, msg_tlv *msg, buffer *out) {
   }
 
   return true;
+}
+
+void server_handle_disconnect(server_handle *self, server_conn *conn) {
+  if (self->session != NULL_SESSION) {
+    server_state_unregister(self->session, conn);
+    self->session = NULL_SESSION;
+  }
 }

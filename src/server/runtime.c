@@ -34,6 +34,8 @@ static void server_conn_on_close(uv_handle_t *handle) {
   syslog(LOG_INFO, "shutting down connection");
   auto conn = GET_CONN(handle);
 
+  server_handle_disconnect(conn->handle, conn);
+
   buffer_deinit(conn->input);
   buffer_deinit(conn->output);
   server_handle_deinit(conn->handle);
@@ -96,7 +98,7 @@ static void server_conn_on_read(uv_stream_t *stream, ssize_t nread,
   bool empty = conn->output->len == 0;
   msg_tlv *msg = buffer_message(conn->input);
   while (msg) {
-    server_handle_process(conn->handle, msg, conn->output);
+    server_handle_process(conn->handle, conn, msg, conn->output);
     buffer_chomp(conn->input);
     msg = buffer_message(conn->input);
   }
