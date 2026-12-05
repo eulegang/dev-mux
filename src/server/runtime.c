@@ -12,13 +12,13 @@
 
 #include "state.h"
 
-typedef struct {
+struct server_conn {
   buffer *input;
   buffer *output;
   server_handle *handle;
-  uv_write_t ww_req;
-  uv_write_t rw_req;
-} server_conn;
+  uv_stream_t *stream;
+  uv_write_t write;
+};
 
 #define GET_CONN(s) ((server_conn *)(s)->data)
 #define SERVER_SIGNAL_COUNT 3
@@ -53,19 +53,16 @@ static void server_conn_on_write(uv_write_t *write, int status) {
 
   auto conn = GET_CONN(write);
 
-  if (write == &conn->ww_req) {
-    buffer_chomp(conn->output);
-  }
+  buffer_chomp(conn->output);
 
   auto handle = write->handle;
 
   msg_tlv *msg = buffer_message(conn->output);
   if (msg) {
-    conn->ww_req.data = conn;
     uv_buf_t bufs[] = {
         {.base = (char *)msg, .len = sizeof(msg_tlv) + msg->len}};
 
-    uv_write(&conn->ww_req, handle, bufs, 1, server_conn_on_write);
+    assert(uv_write(&conn->write, handle, bufs, 1, server_conn_on_write) == 0);
   }
 }
 
@@ -76,30 +73,6 @@ static void server_conn_on_read(uv_stream_t *stream, ssize_t nread,
   if (nread > 0) {
     buffer_push_raw(conn->input, buf->base, (size_t)nread);
   }
-
-  if (buf) {
-    free(buf->base);
-  }
-
-  if (uv_is_closing((uv_handle_t *)stream))
-    return;
-
-  msg_tlv *msg = buffer_message(conn->input);
-  while (msg) {
-    server_handle_process(conn->handle, msg, conn->output);
-    buffer_chomp(conn->input);
-    msg = buffer_message(conn->input);
-  }
-
-  msg = buffer_message(conn->output);
-  if (msg) {
-    conn->rw_req.data = conn;
-    uv_buf_t bufs[] = {
-        {.base = (char *)msg, .len = sizeof(msg_tlv) + msg->len}};
-
-    uv_write(&conn->rw_req, stream, bufs, 1, server_conn_on_write);
-  }
-
   if (nread < 0) {
     if (nread == UV_EOF) {
       syslog(LOG_INFO, "client disconnected");
@@ -109,6 +82,31 @@ static void server_conn_on_read(uv_stream_t *stream, ssize_t nread,
 
     if (!uv_is_closing((uv_handle_t *)stream))
       uv_close((uv_handle_t *)stream, server_conn_on_close);
+
+    return;
+  }
+
+  if (buf) {
+    free(buf->base);
+  }
+
+  if (uv_is_closing((uv_handle_t *)stream))
+    return;
+
+  bool empty = conn->output->len == 0;
+  msg_tlv *msg = buffer_message(conn->input);
+  while (msg) {
+    server_handle_process(conn->handle, msg, conn->output);
+    buffer_chomp(conn->input);
+    msg = buffer_message(conn->input);
+  }
+
+  msg = buffer_message(conn->output);
+  if (empty && msg) {
+    uv_buf_t bufs[] = {
+        {.base = (char *)msg, .len = sizeof(msg_tlv) + msg->len}};
+
+    uv_write(&conn->write, stream, bufs, 1, server_conn_on_write);
   }
 }
 
@@ -137,7 +135,10 @@ static void server_connect(uv_stream_t *server, int status) {
   conn->input = input;
   conn->output = output;
   conn->handle = handle;
+  conn->stream = (uv_stream_t *)peer;
+
   peer->data = conn;
+  conn->write.data = conn;
 
   uv_pipe_init(server->loop, peer, 0);
 
@@ -216,4 +217,27 @@ fail:
   server_state_deinit();
 
   return EXIT_FAILURE;
+}
+
+int server_conn_write(server_conn *self, u16 tag, const char *buf, size_t len) {
+
+  if (uv_is_closing((uv_handle_t *)self->stream))
+    return -1;
+
+  bool empty = self->output->len == 0;
+
+  buffer_push_msg(self->output, tag);
+  buffer_push_data(self->output, buf, len);
+
+  // if the buffer was previously empty the callback chain is broken
+  // and we should not be writing at that moment
+  if (empty) {
+    msg_tlv *msg = buffer_message(self->output);
+    uv_buf_t bufs[] = {
+        {.base = (char *)msg, .len = sizeof(msg_tlv) + msg->len}};
+
+    return uv_write(&self->write, self->stream, bufs, 1, server_conn_on_write);
+  }
+
+  return 0;
 }

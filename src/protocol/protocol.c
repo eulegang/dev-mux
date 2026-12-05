@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <uv.h>
 
 int session_socket_path(char *buffer, size_t capacity) {
   const char *runtime = getenv("XDG_RUNTIME_DIR");
