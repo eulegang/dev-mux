@@ -237,7 +237,6 @@ void client_runtime_start(char *path, const char *repository_root,
   git_path = repository_root;
   runtime_config = config;
   prefix_pending = false;
-  int err;
 
   conn_out = buffer_init(4096);
   conn_in = buffer_init(4096);
@@ -245,29 +244,29 @@ void client_runtime_start(char *path, const char *repository_root,
   assert(conn_out);
   assert(conn_in);
 
-  if ((err = uv_pipe_init(uv_default_loop(), &client_conn, 0)) < 0) {
+  if (uv_pipe_init(uv_default_loop(), &client_conn, 0) < 0) {
     syslog(LOG_ERR, "failed to initialize uv socket");
     exit(EXIT_FAILURE);
   }
 
-  if ((err = uv_tty_init(uv_default_loop(), &term_in, 0, 1)) < 0) {
+  if (uv_tty_init(uv_default_loop(), &term_in, 0, 1) < 0) {
     syslog(LOG_ERR, "failed to initialize term input");
     exit(EXIT_FAILURE);
   }
 
-  if ((err = uv_tty_init(uv_default_loop(), &term_out, 1, 0)) < 0) {
+  if (uv_tty_init(uv_default_loop(), &term_out, 1, 0) < 0) {
     syslog(LOG_ERR, "failed to initialize term output");
     exit(EXIT_FAILURE);
   }
 
   atexit(client_term_mode_reset);
 
-  if ((err = uv_tty_set_mode(&term_out, UV_TTY_MODE_RAW))) {
+  if (uv_tty_set_mode(&term_out, UV_TTY_MODE_RAW) != 0) {
     syslog(LOG_ERR, "failed to initialize term output");
     exit(EXIT_FAILURE);
   }
 
-  if ((err = uv_tty_set_mode(&term_in, UV_TTY_MODE_RAW))) {
+  if (uv_tty_set_mode(&term_in, UV_TTY_MODE_RAW) != 0) {
     syslog(LOG_ERR, "failed to initialize term output");
     exit(EXIT_FAILURE);
   }
