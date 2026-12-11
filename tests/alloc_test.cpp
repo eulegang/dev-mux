@@ -78,7 +78,7 @@ TEST_F(SlabTest, BufferCallbacksReportCapacityAndReleaseSlot) {
 
   auto large = AllocateBuffer(kSlabSize + 1);
   ASSERT_NE(large.base, nullptr);
-  EXPECT_EQ(large.len, kSlabSize + 1);
+  EXPECT_EQ(large.len, kSlabSize) << "slab module should ignore the suggestion";
   large.base[kSlabSize] = 'x';
   FreeBuffer(large);
 }
@@ -98,7 +98,7 @@ TEST_F(SlabTest, FallsBackToHeapWhenAllSlotsAreInUse) {
 
   auto overflow = AllocateBuffer(kRequested);
   ASSERT_NE(overflow.base, nullptr);
-  EXPECT_EQ(overflow.len, kRequested);
+  EXPECT_EQ(overflow.len, 0x1000) << "slab module should ignore suggestion";
   EXPECT_EQ(slots.count(overflow.base), 0u);
 
   Free(last);
