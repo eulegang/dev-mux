@@ -1,6 +1,6 @@
 #include "session.h"
 #include "protocol/protocol.h"
-#include "server/alloc.h"
+#include "alloc.h"
 #include "server/pty.h"
 
 #include <assert.h>
@@ -67,7 +67,7 @@ session *session_init(const char *path) {
 
   *server_pty_data(self->base) = self;
 
-  uv_read_start(server_pty_stream(self->base), server_buf_alloc,
+  uv_read_start(server_pty_stream(self->base), slab_buf_alloc,
                 session_on_pty_read);
 
   return self;
@@ -126,13 +126,13 @@ static void session_sendkeys_on_written(uv_write_t *req, int status) {
   // }
   (void)status;
 
-  server_buf_mfree(req);
+  slab_free(req);
 }
 
 void session_sendkeys(session *self, const char *buf, u16 len) {
   uv_stream_t *stream = server_pty_stream(self->base);
 
-  struct sendkey *send = server_buf_malloc(len + 2 + sizeof(uv_write_t));
+  struct sendkey *send = slab_malloc(len + 2 + sizeof(uv_write_t));
   assert(send);
 
   memcpy(&send->buf, buf, len);

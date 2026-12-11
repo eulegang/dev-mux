@@ -50,17 +50,17 @@ static inline bool in_backing(void *addr) {
   return backing <= (char *)addr && (char *)addr <= backing + (255 * 0x1000);
 }
 
-void server_buf_init() {
+void slab_init() {
   backing = mmap(0, 0x1000 * 255, PROT_READ | PROT_WRITE,
                  MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
 
   assert(backing != MAP_FAILED);
 }
 
-void server_buf_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) {
+void slab_buf_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) {
   (void)handle;
 
-  void *addr = server_buf_malloc(suggested);
+  void *addr = slab_malloc(suggested);
 
   if (in_backing(addr)) {
     buf->base = addr;
@@ -71,7 +71,7 @@ void server_buf_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) {
   }
 }
 
-void *server_buf_malloc(size_t size) {
+void *slab_malloc(size_t size) {
   if (size > 0x1000) {
     syslog(LOG_DEBUG, "big buffer requested %lu", size);
     return malloc(size);
@@ -88,9 +88,9 @@ void *server_buf_malloc(size_t size) {
   }
 }
 
-void server_buf_free(uv_buf_t *buf) { server_buf_mfree(buf->base); }
+void slab_buf_free(uv_buf_t *buf) { slab_free(buf->base); }
 
-void server_buf_mfree(void *buf) {
+void slab_free(void *buf) {
   if (in_backing(buf)) {
     u8 idx = (u8)((u64)((char *)buf - backing) / 0x1000);
 
