@@ -66,7 +66,7 @@ server_pty *server_pty_fork(const char *cwd) {
     goto err_close;
   }
 
-  uv_process_options_t spawn_opts;
+  uv_process_options_t spawn_opts = {0};
 
   char *args[3];
   args[0] = "zsh";
