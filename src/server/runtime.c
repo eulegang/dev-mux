@@ -8,6 +8,7 @@
 #include <uv.h>
 
 #include "../protocol/protocol.h"
+#include "alloc.h"
 #include "handle.h"
 
 #include "state.h"
@@ -173,6 +174,8 @@ int server_runtime_start(char *path) {
   uv_pipe_t server;
   uv_signal_t signals[SERVER_SIGNAL_COUNT];
   int err;
+
+  slab_init();
 
   if ((err = uv_pipe_init(loop, &server, 0))) {
     syslog(LOG_ERR, "failed to initialize socket: %s", uv_strerror(err));

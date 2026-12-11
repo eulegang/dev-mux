@@ -1,5 +1,6 @@
 #include "runtime.h"
 
+#include "../alloc.h"
 #include "../protocol/protocol.h"
 #include "config.h"
 
@@ -231,6 +232,8 @@ static void client_term_mode_reset() {
 
 void client_runtime_start(char *path, const char *repository_root,
                           const client_config *config) {
+  slab_init();
+
   git_path = repository_root;
   runtime_config = config;
   prefix_pending = false;
