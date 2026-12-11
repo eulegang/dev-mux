@@ -1,11 +1,19 @@
 #include "session.h"
+#include "protocol/protocol.h"
+#include "server/alloc.h"
+#include "server/pty.h"
 
+#include <assert.h>
 #include <git2.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
+#include <uv.h>
 
 #define CONN_CAP 8
+
+void session_on_pty_read(uv_stream_t *stream, ssize_t nread,
+                         const uv_buf_t *buf);
 
 static const char *get_base_path(const char *base) {
   char *path = NULL;
@@ -33,6 +41,7 @@ static const char *get_base_path(const char *base) {
 struct session {
   const char *cwd;
 
+  server_pty *base;
   server_conn *conns[CONN_CAP];
   u8 conn_count;
 };
@@ -50,7 +59,16 @@ session *session_init(const char *path) {
     return NULL;
   }
 
+  self->base = server_pty_fork(cwd);
+
+  assert(self->base);
+
   self->cwd = cwd;
+
+  *server_pty_data(self->base) = self;
+
+  uv_read_start(server_pty_stream(self->base), server_buf_alloc,
+                session_on_pty_read);
 
   return self;
 }
@@ -63,11 +81,6 @@ void session_deinit(session *self) {
 }
 
 const char *session_path(session *self) { return self->cwd; }
-void session_sendkeys(session *self, const char *buf, u16 len) {
-  (void)self;
-  (void)buf;
-  (void)len;
-}
 
 s32 session_register(session *self, server_conn *conn) {
   for (size_t i = 0; i < self->conn_count; i++) {
@@ -94,4 +107,64 @@ s32 session_unregister(session *self, server_conn *conn) {
   }
 
   return -1;
+}
+
+struct sendkey {
+  uv_write_t write;
+  size_t len;
+  char buf[];
+};
+
+typedef void (*uv_write_cb)(uv_write_t *req, int status);
+
+static void session_sendkeys_on_written(uv_write_t *req, int status) {
+  // if (status < 0) {
+  // TODO: figure it out failure
+  //
+  // if (!uv_is_closing((uv_handle_t *)req->handle))
+  //   uv_close((uv_handle_t *)req->handle, NULL);
+  // }
+  (void)status;
+
+  server_buf_mfree(req);
+}
+
+void session_sendkeys(session *self, const char *buf, u16 len) {
+  uv_stream_t *stream = server_pty_stream(self->base);
+
+  struct sendkey *send = server_buf_malloc(len + 2 + sizeof(uv_write_t));
+  assert(send);
+
+  memcpy(&send->buf, buf, len);
+  send->len = (size_t)len;
+  send->write.data = self;
+
+  uv_buf_t bufs[1] = {{.base = send->buf, .len = send->len}};
+
+  uv_write(&send->write, stream, bufs, 1, session_sendkeys_on_written);
+}
+
+struct broadcast {
+  size_t count;
+  size_t len;
+  char buffer[];
+};
+
+void session_on_pty_read(uv_stream_t *stream, ssize_t nread,
+                         const uv_buf_t *buf) {
+
+  if (nread <= 0) {
+    // TODO: figure out what to do!
+
+    return;
+  }
+
+  server_pty *pty = stream->data;
+  session *session = *server_pty_data(pty);
+
+  for (size_t i = 0; i < session->conn_count; i++) {
+    server_conn *conn = session->conns[i];
+
+    server_conn_write(conn, TAG_SESSION_SENDKEYS, buf->base, (size_t)nread);
+  }
 }

@@ -14,6 +14,7 @@ struct server_pty {
   uv_process_t proc;
   int fd;
   char status;
+  void *data;
 };
 
 static void server_pty_on_close_pipe(uv_handle_t *pipe) {
@@ -41,7 +42,7 @@ static void server_pty_on_exit(uv_process_t *req, int64_t, int) {
   uv_close((uv_handle_t *)&pty->proc, server_pty_on_close_proc);
 }
 
-server_pty *server_pty_fork(server_pty_opts opts) {
+server_pty *server_pty_fork(const char *cwd) {
   int mfd, sfd;
   struct winsize size;
   size.ws_col = DEFAULT_COLS;
@@ -57,7 +58,7 @@ server_pty *server_pty_fork(server_pty_opts opts) {
   self->fd = mfd;
   self->status = 0;
 
-  if (uv_pipe_init(opts.loop, &self->pipe, 0) < 0) {
+  if (uv_pipe_init(uv_default_loop(), &self->pipe, 0) < 0) {
     goto err_close;
   }
 
@@ -79,14 +80,14 @@ server_pty *server_pty_fork(server_pty_opts opts) {
   }
 
   spawn_opts.args = args;
-  spawn_opts.cwd = opts.cwd;
+  spawn_opts.cwd = cwd;
   spawn_opts.file = "zsh";
   spawn_opts.flags = UV_PROCESS_DETACHED;
   spawn_opts.stdio = stdio;
   spawn_opts.stdio_count = 3;
   spawn_opts.exit_cb = server_pty_on_exit;
 
-  if (uv_spawn(opts.loop, &self->proc, &spawn_opts) < 0) {
+  if (uv_spawn(uv_default_loop(), &self->proc, &spawn_opts) < 0) {
     goto err_close;
   }
 
@@ -120,6 +121,10 @@ s32 server_pty_kill(server_pty *self, s32 signal) {
 }
 
 uv_stream_t *server_pty_stream(server_pty *self) { return (uv_stream_t *)self; }
+
+void **server_pty_data(server_pty *self) {
+  return (void *)((char *)self + offsetof(server_pty, data));
+}
 
 void server_pty_deinit(server_pty *pty) {
   uv_close((uv_handle_t *)&pty->pipe, server_pty_on_close_pipe);

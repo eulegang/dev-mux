@@ -73,6 +73,28 @@ static void client_conn_on_write(uv_write_t *write, int status) {
   }
 }
 
+static void client_process_write_cleanup(uv_write_t *req, int status) {
+  (void)status;
+  free(req);
+}
+
+static void client_process(msg_tlv *msg) {
+
+  switch (msg->tag) {
+  case TAG_SESSION_SENDKEYS:
+    char *buf = malloc(sizeof(uv_write_t) + msg->len);
+    assert(buf);
+    memcpy(buf + sizeof(uv_write_t), msg->bytes, msg->len);
+
+    uv_buf_t bufs[1] = {
+        {.base = buf + sizeof(uv_write_t), .len = msg->len},
+    };
+
+    uv_write((uv_write_t *)buf, (uv_stream_t *)&term_out, bufs, 1,
+             client_process_write_cleanup);
+  }
+}
+
 static void client_conn_on_read(uv_stream_t *stream, ssize_t nread,
                                 const uv_buf_t *buf) {
   if (nread > 0) {
@@ -88,6 +110,8 @@ static void client_conn_on_read(uv_stream_t *stream, ssize_t nread,
 
   msg_tlv *msg = buffer_message(conn_in);
   while (msg) {
+    client_process(msg);
+
     buffer_chomp(conn_in);
     msg = buffer_message(conn_in);
   }

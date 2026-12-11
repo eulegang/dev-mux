@@ -29,6 +29,7 @@ add_executable(
 	src/server/pty.c
 	src/server/state.c
 	src/server/session.c
+	src/server/alloc.c
 
 	src/client/client.c
 	src/client/config.c
