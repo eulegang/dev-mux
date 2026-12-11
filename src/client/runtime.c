@@ -245,17 +245,17 @@ void client_runtime_start(char *path, const char *repository_root,
   assert(conn_out);
   assert(conn_in);
 
-  if ((err = uv_pipe_init(uv_default_loop(), &client_conn, 0))) {
+  if ((err = uv_pipe_init(uv_default_loop(), &client_conn, 0)) < 0) {
     syslog(LOG_ERR, "failed to initialize uv socket");
     exit(EXIT_FAILURE);
   }
 
-  if ((err = uv_tty_init(uv_default_loop(), &term_in, 0, 1))) {
+  if ((err = uv_tty_init(uv_default_loop(), &term_in, 0, 1)) < 0) {
     syslog(LOG_ERR, "failed to initialize term input");
     exit(EXIT_FAILURE);
   }
 
-  if ((err = uv_tty_init(uv_default_loop(), &term_out, 1, 0))) {
+  if ((err = uv_tty_init(uv_default_loop(), &term_out, 1, 0)) < 0) {
     syslog(LOG_ERR, "failed to initialize term output");
     exit(EXIT_FAILURE);
   }

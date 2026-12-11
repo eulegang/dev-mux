@@ -6,6 +6,16 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(DEV_MUX_ENABLE_CLANG_TIDY "Run clang-tidy during the build" ON)
+if(DEV_MUX_ENABLE_CLANG_TIDY)
+    find_program(CLANG_TIDY_EXECUTABLE NAMES clang-tidy)
+    if(NOT CLANG_TIDY_EXECUTABLE)
+        message(FATAL_ERROR "Install clang-tidy, set CLANG_TIDY_EXECUTABLE, or configure with -DDEV_MUX_ENABLE_CLANG_TIDY=OFF")
+    endif()
+    set(CMAKE_C_CLANG_TIDY "${CLANG_TIDY_EXECUTABLE}")
+    set(CMAKE_CXX_CLANG_TIDY "${CLANG_TIDY_EXECUTABLE}")
+endif()
+
 add_compile_options(
     "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/src/prelude.h\">"
 )

@@ -1,0 +1,10 @@
+---
+# Do not require optional Annex K replacements for standard C library calls.
+Checks: >-
+  -*,
+  clang-analyzer-*,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  bugprone-sizeof-expression,
+  bugprone-suspicious-semicolon
+HeaderFilterRegex: '(^|/)(src|tests)/'
+...

@@ -14,6 +14,13 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+### Static analysis
+
+Clang-tidy runs by default during C and C++ compilation with Makefiles and Ninja generators.
+Install `clang-tidy` from LLVM and make sure it is on your `PATH`, or set `CLANG_TIDY_EXECUTABLE` to its path when configuring.
+Checks are configured in `.clang-tidy` and report warnings without failing the build.
+To build without clang-tidy, configure with `cmake -S . -B build -DDEV_MUX_ENABLE_CLANG_TIDY=OFF`.
+
 ## Run
 
 Start the server in one terminal (or in the background):
