@@ -62,16 +62,10 @@ void slab_init() {
 
 void slab_buf_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) {
   (void)handle;
+  (void)suggested;
 
-  void *addr = slab_malloc(suggested);
-
-  if (in_buffer(addr)) {
-    buf->base = addr;
-    buf->len = 0x1000;
-  } else {
-    buf->base = addr;
-    buf->len = suggested;
-  }
+  buf->base = slab_malloc(0x1000);
+  buf->len = buf->base ? 0x1000 : 0;
 }
 
 void *slab_malloc(size_t size) {
