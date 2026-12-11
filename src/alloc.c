@@ -27,7 +27,7 @@ static u8 alloc_next_index() {
     u64 cur = ~bitset[i];
     if (cur != 0) {
       u64 off = (u64)__builtin_ctzll(cur);
-      bitset[0] |= 1 << off;
+      bitset[i] |= UINT64_C(1) << off;
       idx += off;
 
       return idx;
@@ -43,11 +43,13 @@ static void release_index(u8 idx) {
   size_t sel = idx >> 6;
   u64 flag = idx & 0x3F;
 
-  bitset[sel] &= ~(1ul << flag);
+  bitset[sel] &= ~(UINT64_C(1) << flag);
 }
 
 static inline bool in_backing(void *addr) {
-  return backing <= (char *)addr && (char *)addr <= backing + (255 * 0x1000);
+  uintptr_t start = (uintptr_t)backing;
+  uintptr_t ptr = (uintptr_t)addr;
+  return backing && ptr >= start && ptr - start < 255 * 0x1000;
 }
 
 void slab_init() {
