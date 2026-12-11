@@ -144,7 +144,8 @@ int parse_keycode_input(size_t *len, const char **value, keycode *result) {
   if (*len == 0)
     return -1;
 
-  if (32 <= **value && **value <= 126) {
+  // Backspace commonly arrives as DEL (0x7f); forward it like any unbound key.
+  if (32 <= **value && **value <= 0x7f) {
     result->ascii = (unsigned char)**value;
     result->modifiers = 0;
     (*value)++;

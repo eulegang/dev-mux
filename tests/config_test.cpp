@@ -149,4 +149,30 @@ TEST(Config, LoadAndPrefix) {
   EXPECT_TRUE(process("y"));
 }
 
+TEST(Config, ForwardsBackspaceAndFollowingInput) {
+  TempConfigDir temp;
+  ASSERT_NE(mkdtemp(temp.dir), nullptr);
+  temp.created = true;
+  ScopedEnv config_home("XDG_CONFIG_HOME");
+  ASSERT_EQ(setenv("XDG_CONFIG_HOME", temp.dir, 1), 0);
+  Config config(client_config_load(), client_config_close);
+  ASSERT_NE(config, nullptr);
+
+  // Terminals can send DEL or BS. Both must pass through unchanged.
+  const char keys[] = {'a', '\x7f', 'b', '\b', 'c'};
+  const char *input = keys;
+  size_t len = sizeof(keys);
+  bool pending = false;
+  std::string forwarded;
+  while (len != 0) {
+    const char *start = input;
+    bool forward = client_config_process(config.get(), &pending, &input, &len);
+    ASSERT_GT(input, start);
+    if (forward)
+      forwarded.append(start, input);
+  }
+  EXPECT_EQ(forwarded, std::string(keys, sizeof(keys)));
+  EXPECT_FALSE(pending);
+}
+
 } // namespace
