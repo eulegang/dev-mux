@@ -2,6 +2,7 @@
 
 #include <csignal>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -11,9 +12,19 @@ extern "C" {
 
 namespace {
 
+struct WindowSize {
+  u16 cols;
+  u16 rows;
+};
+
+struct ShellCommand {
+  std::string input;
+  std::optional<WindowSize> resize = std::nullopt;
+};
+
 class ShellExchange {
 public:
-  explicit ShellExchange(std::initializer_list<std::string> commands)
+  explicit ShellExchange(std::initializer_list<ShellCommand> commands)
       : commands_(commands), writes_(commands_.size()) {}
 
   void Run(const char *cwd, int expected_exit) {
@@ -35,7 +46,7 @@ public:
     EXPECT_EQ(uv_read_start(server_pty_stream(pty_), Allocate, Read), 0);
     EXPECT_EQ(uv_run(&loop, UV_RUN_DEFAULT), 0);
     EXPECT_EQ(callbacks_, 1);
-    EXPECT_EQ(exit_status_, expected_exit);
+    EXPECT_EQ(exit_status_, expected_exit) << output_;
     EXPECT_EQ(term_signal_, 0);
     uv_close(reinterpret_cast<uv_handle_t *>(&timeout), nullptr);
     EXPECT_EQ(uv_run(&loop, UV_RUN_DEFAULT), 0);
@@ -91,7 +102,12 @@ private:
     // PTY before it can deliver any remaining output.
     auto index = shell.next_command_++;
     auto &command = shell.commands_[index];
-    uv_buf_t input = uv_buf_init(command.data(), command.size());
+    if (command.resize) {
+      auto [cols, rows] = *command.resize;
+      EXPECT_EQ(server_pty_resize(shell.pty_, cols, rows), 0)
+          << "resize to " << cols << " columns and " << rows << " rows";
+    }
+    uv_buf_t input = uv_buf_init(command.input.data(), command.input.size());
     auto on_write = [](uv_write_t *, int result) {
       EXPECT_EQ(result, 0) << uv_strerror(result);
     };
@@ -99,7 +115,7 @@ private:
     EXPECT_EQ(status, 0) << uv_strerror(status);
   }
 
-  std::vector<std::string> commands_;
+  std::vector<ShellCommand> commands_;
   std::vector<uv_write_t> writes_;
   server_pty *pty_ = nullptr;
   std::string output_;
@@ -112,17 +128,32 @@ private:
 };
 
 TEST(Pty, ReportsShellExitBeforeClosingHandles) {
-  ShellExchange shell({"[[ -t 0 && -t 1 && -t 2 ]] || exit 1; exit 23\n"});
+  ShellExchange shell({{"[[ -t 0 && -t 1 && -t 2 ]] || exit 1; exit 23\n"}});
   shell.Run(nullptr, 23);
 }
 
 TEST(Pty, RunsCdAndPwdThenExits) {
-  ShellExchange shell({"cd /etc && pwd\n", "exit 0\n"});
+  ShellExchange shell({{"cd /etc && pwd\n"}, {"exit 0\n"}});
   ASSERT_NO_FATAL_FAILURE(shell.Run("/", 0));
   const auto &output = shell.Output();
   EXPECT_TRUE(output.find("\n/etc\r\n") != std::string::npos ||
               output.find("pty-test> /etc\r\n") != std::string::npos)
       << output;
+}
+
+TEST(Pty, ReportsDefaultWindowSize) {
+  // stty reports rows before columns.
+  ShellExchange shell(
+      {{"[[ $(stty size) == '65 202' ]] || exit 1\n"}, {"exit 0\n"}});
+  shell.Run(nullptr, 0);
+}
+
+TEST(Pty, ReportsWindowSizeAfterGrowingAndShrinking) {
+  ShellExchange shell(
+      {{"[[ $(stty size) == '90 240' ]] || exit 1\n", WindowSize{240, 90}},
+       {"[[ $(stty size) == '24 80' ]] || exit 1\n", WindowSize{80, 24}},
+       {"exit 0\n"}});
+  shell.Run(nullptr, 0);
 }
 
 } // namespace
