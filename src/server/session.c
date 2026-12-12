@@ -64,7 +64,7 @@ session *session_init(const char *path) {
     return NULL;
   }
 
-  self->base = server_pty_fork(cwd, session_on_pty_exit);
+  self->base = server_pty_fork(uv_default_loop(), cwd, session_on_pty_exit);
 
   assert(self->base);
 

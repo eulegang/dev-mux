@@ -36,7 +36,8 @@ static void server_pty_on_exit(uv_process_t *req, int64_t exit_status,
   server_pty_deinit(pty);
 }
 
-server_pty *server_pty_fork(const char *cwd, server_pty_exit_cb on_exit) {
+server_pty *server_pty_fork(uv_loop_t *loop, const char *cwd,
+                           server_pty_exit_cb on_exit) {
   int mfd, sfd;
   struct winsize size;
   size.ws_col = DEFAULT_COLS;
@@ -54,7 +55,7 @@ server_pty *server_pty_fork(const char *cwd, server_pty_exit_cb on_exit) {
   self->on_exit = on_exit;
   self->data = NULL;
 
-  if (uv_pipe_init(uv_default_loop(), &self->pipe, 0) < 0) {
+  if (uv_pipe_init(loop, &self->pipe, 0) < 0) {
     goto err_close;
   }
 
@@ -83,7 +84,7 @@ server_pty *server_pty_fork(const char *cwd, server_pty_exit_cb on_exit) {
   spawn_opts.stdio_count = 3;
   spawn_opts.exit_cb = server_pty_on_exit;
 
-  if (uv_spawn(uv_default_loop(), &self->proc, &spawn_opts) < 0) {
+  if (uv_spawn(loop, &self->proc, &spawn_opts) < 0) {
     goto err_close;
   }
 

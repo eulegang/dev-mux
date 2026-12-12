@@ -6,6 +6,7 @@ An early terminal multiplexer prototype in C.
 
 Install `libuv`, `libgit2`, Lua (with a `lua` pkg-config module), and `pkg-config` before building.
 Tests use GoogleTest; install it alongside the other build dependencies (or pass its CMake location via `CMAKE_PREFIX_PATH`).
+The PTY integration test, like the server, requires `zsh` on `PATH`.
 Pass `-DBUILD_TESTING=OFF` to CMake if you only want the application.
 
 ```sh
