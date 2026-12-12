@@ -13,36 +13,30 @@ struct server_pty {
   uv_pipe_t pipe;
   uv_process_t proc;
   int fd;
-  char status;
+  unsigned int closed_handles;
+  server_pty_exit_cb on_exit;
   void *data;
 };
 
-static void server_pty_on_close_pipe(uv_handle_t *pipe) {
-  server_pty *pty = pipe->data;
+static void server_pty_on_close(uv_handle_t *handle) {
+  server_pty *pty = handle->data;
 
-  pty->status |= 2;
-  if (pty->status & 0x03) {
+  if (++pty->closed_handles == 2) {
     free(pty);
   }
 }
 
-static void server_pty_on_close_proc(uv_handle_t *proc) {
-  server_pty *pty = proc->data;
-
-  pty->status |= 1;
-  if (pty->status & 0x03) {
-    free(pty);
-  }
-}
-
-static void server_pty_on_exit(uv_process_t *req, int64_t, int) {
+static void server_pty_on_exit(uv_process_t *req, int64_t exit_status,
+                               int term_signal) {
   server_pty *pty = req->data;
 
-  uv_close((uv_handle_t *)&pty->pipe, server_pty_on_close_pipe);
-  uv_close((uv_handle_t *)&pty->proc, server_pty_on_close_proc);
+  if (pty->on_exit) {
+    pty->on_exit(pty, exit_status, term_signal);
+  }
+  server_pty_deinit(pty);
 }
 
-server_pty *server_pty_fork(const char *cwd) {
+server_pty *server_pty_fork(const char *cwd, server_pty_exit_cb on_exit) {
   int mfd, sfd;
   struct winsize size;
   size.ws_col = DEFAULT_COLS;
@@ -56,7 +50,9 @@ server_pty *server_pty_fork(const char *cwd) {
 
   fcntl(mfd, F_SETFD, FD_CLOEXEC);
   self->fd = mfd;
-  self->status = 0;
+  self->closed_handles = 0;
+  self->on_exit = on_exit;
+  self->data = NULL;
 
   if (uv_pipe_init(uv_default_loop(), &self->pipe, 0) < 0) {
     goto err_close;
@@ -127,6 +123,13 @@ void **server_pty_data(server_pty *self) {
 }
 
 void server_pty_deinit(server_pty *pty) {
-  uv_close((uv_handle_t *)&pty->pipe, server_pty_on_close_pipe);
-  uv_close((uv_handle_t *)&pty->proc, server_pty_on_close_proc);
+  uv_handle_t *pipe = (uv_handle_t *)&pty->pipe;
+  uv_handle_t *proc = (uv_handle_t *)&pty->proc;
+
+  if (!uv_is_closing(pipe)) {
+    uv_close(pipe, server_pty_on_close);
+  }
+  if (!uv_is_closing(proc)) {
+    uv_close(proc, server_pty_on_close);
+  }
 }

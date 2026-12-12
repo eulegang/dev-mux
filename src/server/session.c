@@ -46,6 +46,11 @@ struct session {
   u8 conn_count;
 };
 
+static void session_on_pty_exit(server_pty *pty, int64_t, int) {
+  session *self = *server_pty_data(pty);
+  self->base = NULL;
+}
+
 session *session_init(const char *path) {
   const char *cwd = get_base_path(path);
 
@@ -59,7 +64,7 @@ session *session_init(const char *path) {
     return NULL;
   }
 
-  self->base = server_pty_fork(cwd);
+  self->base = server_pty_fork(cwd, session_on_pty_exit);
 
   assert(self->base);
 
@@ -75,6 +80,9 @@ session *session_init(const char *path) {
 
 void session_deinit(session *self) {
   if (self) {
+    if (self->base) {
+      server_pty_deinit(self->base);
+    }
     free((void *)self->cwd);
     free(self);
   }
@@ -130,6 +138,10 @@ static void session_sendkeys_on_written(uv_write_t *req, int status) {
 }
 
 void session_sendkeys(session *self, const char *buf, u16 len) {
+  if (!self->base) {
+    return;
+  }
+
   uv_stream_t *stream = server_pty_stream(self->base);
 
   struct sendkey *send = slab_malloc(len + 2 + sizeof(uv_write_t));
