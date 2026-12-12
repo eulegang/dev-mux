@@ -27,7 +27,7 @@ public:
   explicit ShellExchange(std::initializer_list<ShellCommand> commands)
       : commands_(commands), writes_(commands_.size()) {}
 
-  void Run(const char *cwd, int expected_exit) {
+  void Run(const char *cwd, int expected_exit, int kill_signal = 0) {
     ASSERT_EQ(uv_os_setenv("ZDOTDIR", PTY_TEST_ZDOTDIR), 0);
     uv_loop_t loop;
     ASSERT_EQ(uv_loop_init(&loop), 0);
@@ -44,10 +44,13 @@ public:
     uv_unref(reinterpret_cast<uv_handle_t *>(&timeout));
 
     EXPECT_EQ(uv_read_start(server_pty_stream(pty_), Allocate, Read), 0);
+    if (kill_signal != 0) {
+      EXPECT_EQ(server_pty_kill(pty_, kill_signal), 0);
+    }
     EXPECT_EQ(uv_run(&loop, UV_RUN_DEFAULT), 0);
     EXPECT_EQ(callbacks_, 1);
     EXPECT_EQ(exit_status_, expected_exit) << output_;
-    EXPECT_EQ(term_signal_, 0);
+    EXPECT_EQ(term_signal_, kill_signal);
     uv_close(reinterpret_cast<uv_handle_t *>(&timeout), nullptr);
     EXPECT_EQ(uv_run(&loop, UV_RUN_DEFAULT), 0);
     EXPECT_EQ(uv_loop_close(&loop), 0);
@@ -130,6 +133,11 @@ private:
 TEST(Pty, ReportsShellExitBeforeClosingHandles) {
   ShellExchange shell({{"[[ -t 0 && -t 1 && -t 2 ]] || exit 1; exit 23\n"}});
   shell.Run(nullptr, 23);
+}
+
+TEST(Pty, ReportsKillSignalBeforeClosingHandles) {
+  ShellExchange shell({});
+  shell.Run(nullptr, 0, SIGKILL);
 }
 
 TEST(Pty, RunsCdAndPwdThenExits) {
