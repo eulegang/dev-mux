@@ -38,7 +38,7 @@ void server_state_deinit() {
   git_libgit2_shutdown();
 }
 
-static session *server_state_resolve(session_id id) {
+session *server_state_resolve(session_id id) {
   if (!id) {
     return NULL;
   }

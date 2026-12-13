@@ -1,5 +1,6 @@
 #include "handle.h"
 #include "protocol/protocol.h"
+#include "server/session.h"
 #include "server/state.h"
 
 #include <stdlib.h>
@@ -60,7 +61,10 @@ bool server_handle_process(server_handle *self, server_conn *conn, msg_tlv *msg,
 
       self->session = id;
       server_state_register(id, conn);
-      buffer_push_msg(out, TAG_SESSION_OK);
+
+      session *session = server_state_resolve(id);
+      buffer_push_msg(out, TAG_SESSION_RENDER);
+      session_buffer(session, out);
     } else {
       server_handle_send_err(out, "failed to select a session");
     }

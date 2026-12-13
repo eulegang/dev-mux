@@ -4,6 +4,7 @@ extern "C" {
 #include "protocol/protocol.h"
 }
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -88,6 +89,51 @@ TEST(ProtocolBuffer, ChompFollowing) {
   EXPECT_EQ(buf->len, 0u);
 }
 
+TEST(ProtocolBuffer, ContiguousAcrossPageWrap) {
+  char filler[4096] = {};
+  Buffer buf(buffer_init(sizeof(filler)), buffer_deinit);
+  ASSERT_NE(buf, nullptr);
+  char *base = buffer_uv(buf.get()).base;
+
+  // Move the head to the last byte of the first mapping without filling it.
+  for (size_t remaining = buf->span - 1; remaining != 0;) {
+    size_t frame_size = remaining <= sizeof(filler)
+                            ? remaining
+                            : std::min(sizeof(filler), remaining - sizeof(msg_tlv));
+    ASSERT_EQ(buffer_push_msg(buf.get(), TAG_SESSION_JOIN), 0);
+    ASSERT_EQ(buffer_push_data(buf.get(), filler, frame_size - sizeof(msg_tlv)), 0);
+    buffer_chomp(buf.get());
+    remaining -= frame_size;
+  }
+
+  // Both the header and payload must be readable as one contiguous frame.
+  ASSERT_EQ(buffer_push_msg(buf.get(), TAG_SESSION_JOIN), 0);
+  ASSERT_EQ(buffer_push_data(buf.get(), "abc", 3), 0);
+  ASSERT_EQ(buffer_push_msg(buf.get(), TAG_SESSION_SENDKEYS), 0);
+  ASSERT_EQ(buffer_push_data(buf.get(), "xy", 2), 0);
+  uv_buf_t view = buffer_uv(buf.get());
+  ASSERT_EQ(view.base, base + buf->span - 1);
+  EXPECT_EQ(view.len, 2 * sizeof(msg_tlv) + 5);
+  const msg_tlv *msg = buffer_message(buf.get());
+  ASSERT_NE(msg, nullptr);
+  // Pass packed fields by value: EXPECT_EQ would bind unaligned references.
+  EXPECT_EQ(static_cast<unsigned>(msg->tag), TAG_SESSION_JOIN);
+  EXPECT_EQ(static_cast<unsigned>(msg->len), 3u);
+  EXPECT_EQ(memcmp(msg->bytes, "abc", 3), 0);
+
+  // Chomping only moves the head; the next frame is already in the first alias.
+  buffer_chomp(buf.get());
+  EXPECT_EQ(buffer_uv(buf.get()).base, base + sizeof(msg_tlv) + 2);
+  ASSERT_EQ(buffer_push_data(buf.get(), "z", 1), 0);
+  msg = buffer_message(buf.get());
+  ASSERT_NE(msg, nullptr);
+  EXPECT_EQ(static_cast<unsigned>(msg->tag), TAG_SESSION_SENDKEYS);
+  EXPECT_EQ(static_cast<unsigned>(msg->len), 3u);
+  EXPECT_EQ(memcmp(msg->bytes, "xyz", 3), 0);
+  buffer_chomp(buf.get());
+  EXPECT_EQ(buffer_message(buf.get()), nullptr);
+}
+
 TEST(ProtocolBuffer, CapacityFailures) {
   Buffer buf(buffer_init(sizeof(msg_tlv) + 2), buffer_deinit);
   ASSERT_NE(buf, nullptr);
@@ -100,6 +146,12 @@ TEST(ProtocolBuffer, CapacityFailures) {
   ASSERT_NE(buffer_message(buf.get()), nullptr);
   EXPECT_EQ(buffer_message(buf.get())->len, 2u);
   EXPECT_EQ(buf->len, sizeof(msg_tlv) + 2);
+  buffer_chomp(buf.get());
+  const msg_tlv header = {TAG_SESSION_JOIN, 2};
+  ASSERT_EQ(buffer_push_raw(buf.get(), reinterpret_cast<const char *>(&header), sizeof(header)), 0);
+  ASSERT_EQ(buffer_push_raw(buf.get(), "ab", 2), 0);
+  ASSERT_NE(buffer_message(buf.get()), nullptr);
+  EXPECT_EQ(buffer_push_raw(buf.get(), "c", 1), -1);
 }
 
 TEST(ProtocolSocket, RuntimeDirectory) {

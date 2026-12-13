@@ -22,6 +22,17 @@ Install `clang-tidy` from LLVM and make sure it is on your `PATH`, or set `CLANG
 Checks are configured in `.clang-tidy` and report warnings without failing the build.
 To build without clang-tidy, configure with `cmake -S . -B build -DDEV_MUX_ENABLE_CLANG_TIDY=OFF`.
 
+### Sanitizer tests
+
+With Clang or GCC, use a separate build directory to run the tests under AddressSanitizer (ASan) and UndefinedBehaviorSanitizer (UBSan).
+Sanitizer reports fail the affected test.
+
+```sh
+cmake -S . -B build-sanitized -DCMAKE_BUILD_TYPE=Debug -DDEV_MUX_ENABLE_SANITIZERS=ON
+cmake --build build-sanitized
+ctest --test-dir build-sanitized --output-on-failure
+```
+
 ## Run
 
 Start the server in one terminal (or in the background):

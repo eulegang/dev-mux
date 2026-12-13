@@ -1,9 +1,14 @@
 #include "session.h"
+#include "dalloc/alloc.h"
+#include "dalloc/arena.h"
 #include "protocol/protocol.h"
-#include "alloc.h"
-#include "server/pty.h"
+#include "server/runtime.h"
+#include "termina/pty.h"
+#include "termina/screen.h"
 
 #include <assert.h>
+#include <ghostty/vt/render.h>
+#include <ghostty/vt/types.h>
 #include <git2.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,8 +17,8 @@
 
 #define CONN_CAP 8
 
-static void session_on_pty_read(uv_stream_t *stream, ssize_t nread,
-                                const uv_buf_t *buf);
+static void session_on_render(termina_screen *screen,
+                              termina_screen_ghostty_render render);
 
 static const char *get_base_path(const char *base) {
   char *path = NULL;
@@ -40,38 +45,34 @@ static const char *get_base_path(const char *base) {
 
 struct session {
   const char *cwd;
-
-  server_pty *base;
+  termina_screen *base;
+  arena_t *arena;
   server_conn *conns[CONN_CAP];
   u8 conn_count;
 };
 
-static void session_on_pty_exit(server_pty *pty, int64_t, int);
+static void session_on_pty_exit(termina_pty *pty, int64_t, int);
 
-static server_pty *session_start_pty(session *self, uv_loop_t *loop) {
-  server_pty *pty = server_pty_fork(loop, self->cwd, session_on_pty_exit);
-  if (!pty) {
+static termina_screen *session_start_pty(session *self, uv_loop_t *loop) {
+  termina_screen_options options = {.loop = loop,
+                                    .cwd = self->cwd,
+                                    .on_exit = session_on_pty_exit,
+                                    .on_render = session_on_render};
+
+  termina_screen *screen = termina_screen_fork(options);
+  if (!screen) {
     syslog(LOG_ERR, "failed to spawn shell for %s", self->cwd);
     return NULL;
   }
 
-  *server_pty_data(pty) = self;
-  int err = uv_read_start(server_pty_stream(pty), slab_buf_alloc,
-                          session_on_pty_read);
-  if (err < 0) {
-    syslog(LOG_ERR, "failed to read shell for %s: %s", self->cwd,
-           uv_strerror(err));
-    server_pty_kill(pty, SIGHUP);
-    server_pty_deinit(pty);
-    return NULL;
-  }
+  *termina_pty_data((termina_pty *)screen) = self;
 
-  return pty;
+  return screen;
 }
 
-static void session_on_pty_exit(server_pty *pty, int64_t, int) {
-  session *self = *server_pty_data(pty);
-  self->base = session_start_pty(self, server_pty_stream(pty)->loop);
+static void session_on_pty_exit(termina_pty *pty, int64_t, int) {
+  session *self = *termina_pty_data(pty);
+  self->base = session_start_pty(self, termina_pty_stream(pty)->loop);
 }
 
 session *session_init(const char *path) {
@@ -83,6 +84,13 @@ session *session_init(const char *path) {
 
   session *self = malloc(sizeof(session));
   if (!self) {
+    free((void *)cwd);
+    return NULL;
+  }
+
+  self->arena = arena_init(1);
+  if (!self->arena) {
+    free(self);
     free((void *)cwd);
     return NULL;
   }
@@ -101,9 +109,10 @@ session *session_init(const char *path) {
 void session_deinit(session *self) {
   if (self) {
     if (self->base) {
-      server_pty_kill(self->base, SIGHUP);
-      server_pty_deinit(self->base);
+      termina_screen_kill(self->base, SIGHUP);
+      termina_screen_deinit(self->base);
     }
+    arena_deinit(self->arena);
     free((void *)self->cwd);
     free(self);
   }
@@ -163,7 +172,7 @@ void session_sendkeys(session *self, const char *buf, u16 len) {
     return;
   }
 
-  uv_stream_t *stream = server_pty_stream(self->base);
+  uv_stream_t *stream = termina_pty_stream((termina_pty *)self->base);
 
   struct sendkey *send = slab_malloc(sizeof(*send) + len);
   assert(send);
@@ -174,20 +183,132 @@ void session_sendkeys(session *self, const char *buf, u16 len) {
 
   uv_buf_t bufs[1] = {{.base = send->buf, .len = send->len}};
 
-  if (uv_write(&send->write, stream, bufs, 1, session_sendkeys_on_written) < 0) {
+  if (uv_write(&send->write, stream, bufs, 1, session_sendkeys_on_written) <
+      0) {
     slab_free(send);
   }
 }
 
-static void session_on_pty_read(uv_stream_t *stream, ssize_t nread,
-                                const uv_buf_t *buf) {
-  if (nread > 0) {
-    server_pty *pty = stream->data;
-    session *self = *server_pty_data(pty);
-    for (size_t i = 0; i < self->conn_count; i++) {
-      server_conn_write(self->conns[i], TAG_SESSION_SENDKEYS, buf->base,
-                        (size_t)nread);
+static void session_on_render(termina_screen *screen,
+                              termina_screen_ghostty_render render) {
+  session *session = *termina_pty_data((termina_pty *)screen);
+  (void)session;
+
+  u16 y = 0;
+  GhosttyResult res = GHOSTTY_SUCCESS;
+  arena_clear(session->arena);
+
+  RenderHeader *header = arena_end(session->arena);
+  arena_fill(session->arena, sizeof(RenderHeader));
+  header->screen = 1;
+
+  while (ghostty_render_state_row_iterator_next_dirty(render.row_iter, &y)) {
+    syslog(LOG_INFO, "rendering line %i", y);
+    res = ghostty_render_state_row_get(render.row_iter,
+                                       GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
+                                       &render.row_cells);
+
+    if (res != GHOSTTY_SUCCESS)
+      return;
+
+    RenderLineHeader *line_header = arena_end(session->arena);
+    arena_fill(session->arena, sizeof(RenderLineHeader));
+    line_header->line = y;
+    u16 size = 0;
+
+    while (ghostty_render_state_row_cells_next(render.row_cells)) {
+      uint8_t bytes[64];
+      GhosttyBuffer codepoint = {.ptr = bytes, .cap = sizeof(bytes)};
+
+      res = ghostty_render_state_row_cells_get(
+          render.row_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8,
+          &codepoint);
+
+      if (res != GHOSTTY_SUCCESS)
+        return;
+
+      if (codepoint.len == 0) {
+        continue;
+      } else {
+        arena_push(session->arena, codepoint.ptr, codepoint.len);
+        size += codepoint.len;
+      }
     }
+
+    syslog(LOG_INFO, "line size %i", size);
+    line_header->size = size;
   }
-  slab_free(buf->base);
+
+  uv_buf_t buf = arena_buf(session->arena);
+  for (size_t i = 0; i < session->conn_count; i++) {
+    server_conn_write(session->conns[i], TAG_SESSION_RENDER, buf.base, buf.len);
+  }
+}
+
+static void session_on_full_render(termina_screen *screen,
+                                   termina_screen_ghostty_render render);
+
+void session_buffer(session *session, buffer *buffer) {
+  syslog(LOG_INFO, "running full render");
+  termina_screen_render(session->base, session_on_full_render);
+
+  uv_buf_t buf = arena_buf(session->arena);
+
+  buffer_push_data(buffer, buf.base, buf.len);
+}
+
+static void session_on_full_render(termina_screen *screen,
+                                   termina_screen_ghostty_render render) {
+  session *session = *termina_pty_data((termina_pty *)screen);
+  (void)session;
+
+  s32 y = 0;
+  GhosttyResult res = GHOSTTY_SUCCESS;
+  arena_clear(session->arena);
+
+  RenderHeader *header = arena_end(session->arena);
+  arena_fill(session->arena, sizeof(RenderHeader));
+  header->screen = 1;
+
+  while (ghostty_render_state_row_iterator_next(render.row_iter)) {
+    if (ghostty_render_state_row_get(render.row_iter,
+                                     GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y,
+                                     &y) != GHOSTTY_SUCCESS)
+      return;
+
+    syslog(LOG_INFO, "rendering line %i", y);
+    res = ghostty_render_state_row_get(render.row_iter,
+                                       GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
+                                       &render.row_cells);
+
+    if (res != GHOSTTY_SUCCESS)
+      return;
+
+    RenderLineHeader *line_header = arena_end(session->arena);
+    arena_fill(session->arena, sizeof(RenderLineHeader));
+    line_header->line = (u16)y;
+    u16 size = 0;
+
+    while (ghostty_render_state_row_cells_next(render.row_cells)) {
+      uint8_t bytes[64];
+      GhosttyBuffer codepoint = {.ptr = bytes, .cap = sizeof(bytes)};
+
+      res = ghostty_render_state_row_cells_get(
+          render.row_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8,
+          &codepoint);
+
+      if (res != GHOSTTY_SUCCESS)
+        return;
+
+      if (codepoint.len == 0) {
+        continue;
+      } else {
+        arena_push(session->arena, codepoint.ptr, codepoint.len);
+        size += codepoint.len;
+      }
+    }
+
+    syslog(LOG_INFO, "line size %i", size);
+    line_header->size = size;
+  }
 }

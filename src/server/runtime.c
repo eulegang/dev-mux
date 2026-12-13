@@ -8,7 +8,7 @@
 #include <uv.h>
 
 #include "../protocol/protocol.h"
-#include "alloc.h"
+#include "dalloc/alloc.h"
 #include "handle.h"
 
 #include "state.h"

@@ -3,7 +3,7 @@
 #include <unordered_set>
 
 extern "C" {
-#include "alloc.h"
+#include "dalloc/alloc.h"
 }
 
 namespace {

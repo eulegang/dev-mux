@@ -1,10 +1,13 @@
 #include "runtime.h"
 
-#include "../alloc.h"
 #include "../protocol/protocol.h"
 #include "config.h"
+#include "dalloc/alloc.h"
+#include "dalloc/arena.h"
+#include "dalloc/ring.h"
 
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
@@ -15,6 +18,9 @@ uv_connect_t client_conn_connect;
 
 buffer *conn_out;
 buffer *conn_in;
+ring_t *term_out_buf;
+size_t term_out_len;
+
 uv_write_t client_conn_write;
 uv_write_t client_conn_rwrite;
 uv_write_t client_conn_twrite;
@@ -24,6 +30,8 @@ const char *git_path;
 uv_tty_t term_in;
 uv_tty_t term_out;
 uv_write_t term_write_phase;
+uv_write_t term_out_req;
+arena_t *render_arena;
 
 char TERM_READ_BUF[1024];
 static const client_config *runtime_config;
@@ -52,6 +60,8 @@ static void client_alloc_buffer(uv_handle_t *handle, size_t suggested,
   buf->len = buf->base ? suggested : 0;
 }
 
+static void term_write(uv_buf_t buf);
+
 static void client_conn_on_close(uv_handle_t *) {
   buffer_deinit(conn_in);
   buffer_deinit(conn_out);
@@ -79,20 +89,58 @@ static void client_process_write_cleanup(uv_write_t *req, int status) {
   free(req);
 }
 
+static void process_sendkeys(msg_tlv *msg) {
+  char *buf = malloc(sizeof(uv_write_t) + msg->len);
+  assert(buf);
+  memcpy(buf + sizeof(uv_write_t), msg->bytes, msg->len);
+
+  uv_buf_t bufs[1] = {
+      {.base = buf + sizeof(uv_write_t), .len = msg->len},
+  };
+
+  uv_write((uv_write_t *)buf, (uv_stream_t *)&term_out, bufs, 1,
+           client_process_write_cleanup);
+}
+
+static void process_render(msg_tlv *msg) {
+  size_t it = 0;
+
+  arena_clear(render_arena);
+
+  RenderHeader header = *(RenderHeader *)(msg->bytes + it);
+  it += sizeof(RenderHeader);
+  (void)header;
+
+  char buf[256];
+
+  while (it < msg->len) {
+    RenderLineHeader line_header = *(RenderLineHeader *)(msg->bytes + it);
+    it += sizeof(RenderLineHeader);
+
+    int len = snprintf(buf, sizeof(buf), "\x1b[%dH\x1b[K", line_header.line);
+
+    arena_push(render_arena, (const u8 *)buf, (size_t)len);
+
+    arena_push(render_arena, msg->bytes + it, line_header.size);
+    it += line_header.size;
+  }
+
+  uv_buf_t arena_buf_out = arena_buf(render_arena);
+
+  term_write(arena_buf_out);
+}
+
 static void client_process(msg_tlv *msg) {
+  syslog(LOG_INFO, "msg: %x len: %i", msg->tag, msg->len);
 
   switch (msg->tag) {
   case TAG_SESSION_SENDKEYS:
-    char *buf = malloc(sizeof(uv_write_t) + msg->len);
-    assert(buf);
-    memcpy(buf + sizeof(uv_write_t), msg->bytes, msg->len);
+    process_sendkeys(msg);
+    break;
 
-    uv_buf_t bufs[1] = {
-        {.base = buf + sizeof(uv_write_t), .len = msg->len},
-    };
-
-    uv_write((uv_write_t *)buf, (uv_stream_t *)&term_out, bufs, 1,
-             client_process_write_cleanup);
+  case TAG_SESSION_RENDER:
+    process_render(msg);
+    break;
   }
 }
 
@@ -240,9 +288,13 @@ void client_runtime_start(char *path, const char *repository_root,
 
   conn_out = buffer_init(4096);
   conn_in = buffer_init(4096);
+  term_out_buf = ring_init(1);
 
   assert(conn_out);
   assert(conn_in);
+
+  render_arena = arena_init(1);
+  assert(render_arena);
 
   if (uv_pipe_init(uv_default_loop(), &client_conn, 0) < 0) {
     syslog(LOG_ERR, "failed to initialize uv socket");
@@ -274,12 +326,10 @@ void client_runtime_start(char *path, const char *repository_root,
   client_conn_connect.data = path;
   uv_pipe_connect(&client_conn_connect, &client_conn, path, client_on_connect);
 
-  uv_buf_t bufs[] = {
-      {.base = "\x1b[?1049h\x1b[2J\x1b[H",
-       .len = sizeof("\x1b[?1049h\x1b[2J\x1b[H") - 1},
-  };
+  uv_buf_t bufs = {.base = "\x1b[?1049h\x1b[2J\x1b[H",
+                   .len = sizeof("\x1b[?1049h\x1b[2J\x1b[H") - 1};
 
-  uv_write(&term_write_phase, (uv_stream_t *)&term_out, bufs, 1, NULL);
+  term_write(bufs);
 
   uv_read_start((uv_stream_t *)&term_in, client_term_read_alloc_cb,
                 client_term_on_read);
@@ -287,4 +337,37 @@ void client_runtime_start(char *path, const char *repository_root,
   uv_run(uv_default_loop(), UV_RUN_DEFAULT);
 
   uv_walk(uv_default_loop(), client_close_handle, NULL);
+}
+
+static void client_term_on_write(uv_write_t *req, int status) {
+  if (status < 0) {
+    syslog(LOG_ERR, "failed to write out file");
+    exit(EXIT_FAILURE);
+  }
+
+  size_t *len_ptr = (size_t *)req->data;
+
+  ring_commit(term_out_buf, *len_ptr);
+
+  uv_buf_t buf = ring_buf(term_out_buf);
+
+  if (buf.len) {
+    *len_ptr = buf.len;
+    uv_write(req, req->handle, &buf, 1, client_term_on_write);
+  }
+}
+
+static void term_write(uv_buf_t buf) {
+  static size_t len = 0;
+  bool empty = ring_size(term_out_buf) == 0;
+
+  size_t n = ring_write(term_out_buf, buf.base, buf.len);
+
+  if (empty && n > 0) {
+    len = buf.len;
+    term_out_req.data = &len;
+
+    uv_write(&term_out_req, (uv_stream_t *)&term_out, &buf, 1,
+             client_term_on_write);
+  }
 }
