@@ -22,7 +22,21 @@ void server_state_init() {
   memset(&root_link, 0, sizeof(link));
 }
 
-void server_state_deinit() { git_libgit2_shutdown(); }
+void server_state_deinit() {
+  link *cur = &root_link;
+  while (cur) {
+    for (size_t i = 0; i < LINK_LEN; i++) {
+      session_deinit(cur->sessions[i]);
+    }
+    link *next = cur->next;
+    if (cur != &root_link) {
+      free(cur);
+    }
+    cur = next;
+  }
+  memset(&root_link, 0, sizeof(root_link));
+  git_libgit2_shutdown();
+}
 
 static session *server_state_resolve(session_id id) {
   if (!id) {

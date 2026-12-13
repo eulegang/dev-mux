@@ -12,8 +12,8 @@
 
 #define CONN_CAP 8
 
-void session_on_pty_read(uv_stream_t *stream, ssize_t nread,
-                         const uv_buf_t *buf);
+static void session_on_pty_read(uv_stream_t *stream, ssize_t nread,
+                                const uv_buf_t *buf);
 
 static const char *get_base_path(const char *base) {
   char *path = NULL;
@@ -46,9 +46,32 @@ struct session {
   u8 conn_count;
 };
 
+static void session_on_pty_exit(server_pty *pty, int64_t, int);
+
+static server_pty *session_start_pty(session *self, uv_loop_t *loop) {
+  server_pty *pty = server_pty_fork(loop, self->cwd, session_on_pty_exit);
+  if (!pty) {
+    syslog(LOG_ERR, "failed to spawn shell for %s", self->cwd);
+    return NULL;
+  }
+
+  *server_pty_data(pty) = self;
+  int err = uv_read_start(server_pty_stream(pty), slab_buf_alloc,
+                          session_on_pty_read);
+  if (err < 0) {
+    syslog(LOG_ERR, "failed to read shell for %s: %s", self->cwd,
+           uv_strerror(err));
+    server_pty_kill(pty, SIGHUP);
+    server_pty_deinit(pty);
+    return NULL;
+  }
+
+  return pty;
+}
+
 static void session_on_pty_exit(server_pty *pty, int64_t, int) {
   session *self = *server_pty_data(pty);
-  self->base = NULL;
+  self->base = session_start_pty(self, server_pty_stream(pty)->loop);
 }
 
 session *session_init(const char *path) {
@@ -64,16 +87,13 @@ session *session_init(const char *path) {
     return NULL;
   }
 
-  self->base = server_pty_fork(uv_default_loop(), cwd, session_on_pty_exit);
-
-  assert(self->base);
-
   self->cwd = cwd;
-
-  *server_pty_data(self->base) = self;
-
-  uv_read_start(server_pty_stream(self->base), slab_buf_alloc,
-                session_on_pty_read);
+  self->conn_count = 0;
+  self->base = session_start_pty(self, uv_default_loop());
+  if (!self->base) {
+    session_deinit(self);
+    return NULL;
+  }
 
   return self;
 }
@@ -81,6 +101,7 @@ session *session_init(const char *path) {
 void session_deinit(session *self) {
   if (self) {
     if (self->base) {
+      server_pty_kill(self->base, SIGHUP);
       server_pty_deinit(self->base);
     }
     free((void *)self->cwd);
@@ -144,7 +165,7 @@ void session_sendkeys(session *self, const char *buf, u16 len) {
 
   uv_stream_t *stream = server_pty_stream(self->base);
 
-  struct sendkey *send = slab_malloc(len + 2 + sizeof(uv_write_t));
+  struct sendkey *send = slab_malloc(sizeof(*send) + len);
   assert(send);
 
   memcpy(&send->buf, buf, len);
@@ -153,30 +174,20 @@ void session_sendkeys(session *self, const char *buf, u16 len) {
 
   uv_buf_t bufs[1] = {{.base = send->buf, .len = send->len}};
 
-  uv_write(&send->write, stream, bufs, 1, session_sendkeys_on_written);
+  if (uv_write(&send->write, stream, bufs, 1, session_sendkeys_on_written) < 0) {
+    slab_free(send);
+  }
 }
 
-struct broadcast {
-  size_t count;
-  size_t len;
-  char buffer[];
-};
-
-void session_on_pty_read(uv_stream_t *stream, ssize_t nread,
-                         const uv_buf_t *buf) {
-
-  if (nread <= 0) {
-    // TODO: figure out what to do!
-
-    return;
+static void session_on_pty_read(uv_stream_t *stream, ssize_t nread,
+                                const uv_buf_t *buf) {
+  if (nread > 0) {
+    server_pty *pty = stream->data;
+    session *self = *server_pty_data(pty);
+    for (size_t i = 0; i < self->conn_count; i++) {
+      server_conn_write(self->conns[i], TAG_SESSION_SENDKEYS, buf->base,
+                        (size_t)nread);
+    }
   }
-
-  server_pty *pty = stream->data;
-  session *session = *server_pty_data(pty);
-
-  for (size_t i = 0; i < session->conn_count; i++) {
-    server_conn *conn = session->conns[i];
-
-    server_conn_write(conn, TAG_SESSION_SENDKEYS, buf->base, (size_t)nread);
-  }
+  slab_free(buf->base);
 }

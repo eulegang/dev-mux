@@ -42,7 +42,7 @@ The default prefix is `Ctrl-Space`; to change it, set `mux.keymap.prefix = "C-b"
 A missing config file uses the default; an invalid config prevents the client from starting.
 Set `DEV_MUX_TRACE=1` to redirect client stderr (including syslog messages) to `$XDG_STATE_HOME/dev-mux/client-$PID.log`, or `~/.local/state/dev-mux/client-$PID.log` if `XDG_STATE_HOME` is unset.
 Press the prefix twice to send it literally. Unbound prefix keys pass through; `mux.keymap.pmap` can register prefix commands.
-Exiting the shell also stops the server.
+When the shell exits, dev-mux starts a fresh shell at the repository root without disconnecting attached clients.
 The client clears the alternate screen on attach and restores your original screen on exit.
 
 The server accepts one attached client at a time and uses a private Unix socket in `$XDG_RUNTIME_DIR` or `$HOME`.

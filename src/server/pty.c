@@ -39,11 +39,12 @@ static void server_pty_on_exit(uv_process_t *req, int64_t exit_status,
 server_pty *server_pty_fork(uv_loop_t *loop, const char *cwd,
                            server_pty_exit_cb on_exit) {
   int mfd, sfd;
-  struct winsize size;
-  size.ws_col = DEFAULT_COLS;
-  size.ws_row = DEFAULT_LINES;
+  struct winsize size = {.ws_col = DEFAULT_COLS, .ws_row = DEFAULT_LINES};
 
   server_pty *self = malloc(sizeof(server_pty));
+  if (!self) {
+    return NULL;
+  }
 
   if (openpty(&mfd, &sfd, NULL, NULL, &size) < 0) {
     goto err_free;
@@ -59,8 +60,13 @@ server_pty *server_pty_fork(uv_loop_t *loop, const char *cwd,
     goto err_close;
   }
 
+  self->pipe.data = self;
   if (uv_pipe_open(&self->pipe, mfd) < 0) {
-    goto err_close;
+    close(mfd);
+    close(sfd);
+    self->closed_handles = 1; // Only the pipe was initialized.
+    uv_close((uv_handle_t *)&self->pipe, server_pty_on_close);
+    return NULL;
   }
 
   uv_process_options_t spawn_opts = {0};
@@ -84,14 +90,13 @@ server_pty *server_pty_fork(uv_loop_t *loop, const char *cwd,
   spawn_opts.stdio_count = 3;
   spawn_opts.exit_cb = server_pty_on_exit;
 
-  if (uv_spawn(loop, &self->proc, &spawn_opts) < 0) {
-    goto err_close;
-  }
-
+  int err = uv_spawn(loop, &self->proc, &spawn_opts);
   close(sfd);
-
-  self->pipe.data = self;
   self->proc.data = self;
+  if (err < 0) {
+    server_pty_deinit(self);
+    return NULL;
+  }
 
   return self;
 

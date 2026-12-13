@@ -165,7 +165,7 @@ static void server_close_handle(uv_handle_t *handle, void *arg) {
 
 static void server_on_signal(uv_signal_t *signal, int signo) {
   syslog(LOG_INFO, "server stopping on signal %d", signo);
-  uv_walk(signal->loop, server_close_handle, NULL);
+  uv_stop(signal->loop);
 }
 
 int server_runtime_start(char *path) {
@@ -197,18 +197,20 @@ int server_runtime_start(char *path) {
     if ((err = uv_signal_init(loop, &signals[i]))) {
       syslog(LOG_ERR, "failed to initialize signal handler: %s",
              uv_strerror(err));
-      return -1;
+      goto fail;
     }
 
     if ((err = uv_signal_start(&signals[i], server_on_signal, numbers[i]))) {
       syslog(LOG_ERR, "failed to watch signal: %s", uv_strerror(err));
-      uv_close((uv_handle_t *)&signals[i], NULL);
-      return -1;
+      goto fail;
     }
   }
 
   uv_run(loop, UV_RUN_DEFAULT);
+  // Close session PTYs before walking handles owned by the runtime.
   server_state_deinit();
+  uv_walk(loop, server_close_handle, NULL);
+  uv_run(loop, UV_RUN_DEFAULT);
 
   // libuv may already have removed the socket when closing the listener.
   if (unlink(path) < 0 && errno != ENOENT) {
@@ -218,8 +220,9 @@ int server_runtime_start(char *path) {
   return err ? EXIT_FAILURE : EXIT_SUCCESS;
 
 fail:
-  uv_walk(loop, server_close_handle, NULL);
   server_state_deinit();
+  uv_walk(loop, server_close_handle, NULL);
+  uv_run(loop, UV_RUN_DEFAULT);
 
   return EXIT_FAILURE;
 }

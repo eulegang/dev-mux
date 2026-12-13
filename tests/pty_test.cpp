@@ -135,6 +135,16 @@ TEST(Pty, ReportsShellExitBeforeClosingHandles) {
   shell.Run(nullptr, 23);
 }
 
+TEST(Pty, ClosesHandlesAfterSpawnFailure) {
+  uv_loop_t loop;
+  ASSERT_EQ(uv_loop_init(&loop), 0);
+  // A path below /dev/null cannot be a working directory.
+  EXPECT_EQ(server_pty_fork(&loop, "/dev/null/not-a-directory", nullptr),
+            nullptr);
+  EXPECT_EQ(uv_run(&loop, UV_RUN_DEFAULT), 0);
+  EXPECT_EQ(uv_loop_close(&loop), 0);
+}
+
 TEST(Pty, ReportsKillSignalBeforeClosingHandles) {
   ShellExchange shell({});
   shell.Run(nullptr, 0, SIGKILL);
