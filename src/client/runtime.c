@@ -104,6 +104,7 @@ static void process_sendkeys(msg_tlv *msg) {
 
 static void process_render(msg_tlv *msg) {
   size_t it = 0;
+  static u16 status = 0;
 
   arena_clear(render_arena);
 
@@ -112,17 +113,51 @@ static void process_render(msg_tlv *msg) {
   (void)header;
 
   char buf[256];
+  int len;
 
   while (it < msg->len) {
     RenderLineHeader line_header = *(RenderLineHeader *)(msg->bytes + it);
     it += sizeof(RenderLineHeader);
 
-    int len = snprintf(buf, sizeof(buf), "\x1b[%dH\x1b[K", line_header.line);
+    len = snprintf(buf, sizeof(buf), "\x1b[%dH\x1b[K", line_header.line + 1);
 
     arena_push(render_arena, (const u8 *)buf, (size_t)len);
 
     arena_push(render_arena, msg->bytes + it, line_header.size);
     it += line_header.size;
+  }
+
+  len = snprintf(buf, sizeof(buf), "\x1b[%d;%dH", header.cursor.row + 1,
+                 header.cursor.col + 1);
+
+  arena_push(render_arena, (const u8 *)buf, (size_t)len);
+
+  if (status != header.cursor.status) {
+    if (header.cursor.status & RENDER_CURSOR_RESET) {
+      arena_push_str(render_arena, "\x1b[0 q");
+    } else {
+      if (header.cursor.status & RENDER_CURSOR_BAR) {
+        if (header.cursor.status & RENDER_CURSOR_BLINK) {
+          arena_push_str(render_arena, "\x1b[5 q");
+        } else {
+          arena_push_str(render_arena, "\x1b[6 q");
+        }
+      } else if (header.cursor.status & RENDER_CURSOR_UNDERLINE) {
+        if (header.cursor.status & RENDER_CURSOR_BLINK) {
+          arena_push_str(render_arena, "\x1b[3 q");
+        } else {
+          arena_push_str(render_arena, "\x1b[4 q");
+        }
+      } else if (header.cursor.status & RENDER_CURSOR_BLOCK) {
+        if (header.cursor.status & RENDER_CURSOR_BLINK) {
+          arena_push_str(render_arena, "\x1b[1 q");
+        } else {
+          arena_push_str(render_arena, "\x1b[2 q");
+        }
+      }
+    }
+
+    status = header.cursor.status;
   }
 
   uv_buf_t arena_buf_out = arena_buf(render_arena);

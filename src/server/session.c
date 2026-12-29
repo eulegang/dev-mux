@@ -202,6 +202,35 @@ static void session_on_render(termina_screen *screen,
   arena_fill(session->arena, sizeof(RenderHeader));
   header->screen = 1;
 
+  GhosttyRenderStateCursor cursor =
+      GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+  if (ghostty_render_state_get(render.render, GHOSTTY_RENDER_STATE_DATA_CURSOR,
+                               &cursor) == GHOSTTY_SUCCESS &&
+      cursor.viewport_has_value && cursor.visible) {
+
+    header->cursor.row = cursor.viewport_y;
+    header->cursor.col = cursor.viewport_x;
+
+    if (cursor.blinking) {
+      header->cursor.status |= RENDER_CURSOR_BLINK;
+    }
+
+    switch (cursor.visual_style) {
+    case GHOSTTY_CURSOR_STYLE_BAR:
+      header->cursor.status |= RENDER_CURSOR_BAR;
+      break;
+    case GHOSTTY_CURSOR_STYLE_BLOCK:
+      header->cursor.status |= RENDER_CURSOR_BLOCK;
+      break;
+    case GHOSTTY_CURSOR_STYLE_UNDERLINE:
+      header->cursor.status |= RENDER_CURSOR_UNDERLINE;
+      break;
+
+    default:
+      break;
+    }
+  }
+
   while (ghostty_render_state_row_iterator_next_dirty(render.row_iter, &y)) {
     syslog(LOG_INFO, "rendering line %i", y);
     res = ghostty_render_state_row_get(render.row_iter,
@@ -269,6 +298,35 @@ static void session_on_full_render(termina_screen *screen,
   RenderHeader *header = arena_end(session->arena);
   arena_fill(session->arena, sizeof(RenderHeader));
   header->screen = 1;
+
+  GhosttyRenderStateCursor cursor =
+      GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+  if (ghostty_render_state_get(render.render, GHOSTTY_RENDER_STATE_DATA_CURSOR,
+                               &cursor) == GHOSTTY_SUCCESS &&
+      cursor.viewport_has_value && cursor.visible) {
+
+    header->cursor.row = cursor.viewport_y;
+    header->cursor.col = cursor.viewport_x;
+
+    if (cursor.blinking) {
+      header->cursor.status |= RENDER_CURSOR_BLINK;
+    }
+
+    switch (cursor.visual_style) {
+    case GHOSTTY_CURSOR_STYLE_BAR:
+      header->cursor.status |= RENDER_CURSOR_BAR;
+      break;
+    case GHOSTTY_CURSOR_STYLE_BLOCK:
+      header->cursor.status |= RENDER_CURSOR_BLOCK;
+      break;
+    case GHOSTTY_CURSOR_STYLE_UNDERLINE:
+      header->cursor.status |= RENDER_CURSOR_UNDERLINE;
+      break;
+
+    default:
+      break;
+    }
+  }
 
   while (ghostty_render_state_row_iterator_next(render.row_iter)) {
     if (ghostty_render_state_row_get(render.row_iter,

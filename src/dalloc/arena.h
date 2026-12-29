@@ -7,6 +7,8 @@
 extern "C" {
 #endif
 
+#define arena_push_str(A, S) arena_push(A, (const u8 *)S, sizeof(S))
+
 typedef struct arena arena_t;
 
 arena_t *arena_init(size_t page_count);

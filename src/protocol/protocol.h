@@ -34,8 +34,21 @@ typedef struct buffer {
 buffer *buffer_init(uint16_t cap);
 void buffer_deinit(buffer *);
 
+#define RENDER_CURSOR_BLINK 0x1
+#define RENDER_CURSOR_BLOCK 0x2
+#define RENDER_CURSOR_UNDERLINE 0x4
+#define RENDER_CURSOR_BAR 0x8
+#define RENDER_CURSOR_RESET 0x16
+
+typedef struct {
+  u16 row;
+  u16 col;
+  u16 status;
+} RenderCursor;
+
 typedef struct {
   u16 screen;
+  RenderCursor cursor;
 } RenderHeader;
 
 typedef struct {
