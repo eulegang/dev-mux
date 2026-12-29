@@ -1,5 +1,6 @@
 #include "keycode.h"
 
+#include <limits.h>
 #include <string.h>
 
 int parse_keycode(const char *value, keycode *result) {
@@ -83,34 +84,28 @@ int parse_keycode(const char *value, keycode *result) {
 
 static int parse_keycode_input_csi(size_t *len, const char **value,
                                    keycode *result) {
-  const char *it = *value;
-  if (it[0] != '\x1b' || it[1] != '[') {
-    return -1;
-  }
+  const char *it = *value + 2;
+  const char *end = *value + *len;
+  int values[8] = {0};
+  size_t idx = 0;
 
-  it = it + 2;
-
-  int values[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-  int idx = 0;
-
-  while (*it) {
+  for (; it != end && *it != 'u'; it++) {
     if ('0' <= *it && *it <= '9') {
-      values[idx] *= 10;
-      values[idx] += *it - '0';
-
+      int digit = *it - '0';
+      if (values[idx] > (INT_MAX - digit) / 10) {
+        return -1;
+      }
+      values[idx] = values[idx] * 10 + digit;
     } else if (*it == ':' || *it == ';') {
-      idx++;
-    } else if (*it == 'u') {
-      it++;
-      break;
+      if (++idx == sizeof(values) / sizeof(values[0])) {
+        return -1;
+      }
     } else {
       return -1;
     }
-
-    it++;
   }
 
-  if (values[0] >= 256) {
+  if (it == end || values[0] >= 256) {
     return -1;
   }
 
@@ -134,6 +129,7 @@ static int parse_keycode_input_csi(size_t *len, const char **value,
     }
   }
 
+  it++; // Consume the CSI 'u' terminator.
   *len -= (size_t)(it - *value);
   *value = it;
 
@@ -144,8 +140,9 @@ int parse_keycode_input(size_t *len, const char **value, keycode *result) {
   if (*len == 0)
     return -1;
 
-  // Backspace commonly arrives as DEL (0x7f); forward it like any unbound key.
-  if (32 <= **value && **value <= 0x7f) {
+  // Backspace commonly arrives as DEL (0x7f). A lone ESC is also a key.
+  if ((32 <= **value && **value <= 0x7f) ||
+      (**value == '\x1b' && *len == 1)) {
     result->ascii = (unsigned char)**value;
     result->modifiers = 0;
     (*value)++;

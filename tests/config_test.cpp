@@ -149,6 +149,25 @@ TEST(Config, LoadAndPrefix) {
   EXPECT_TRUE(process("y"));
 }
 
+TEST(Config, ForwardsStandaloneEscape) {
+  TempConfigDir temp;
+  ASSERT_NE(mkdtemp(temp.dir), nullptr);
+  temp.created = true;
+  ScopedEnv config_home("XDG_CONFIG_HOME");
+  ASSERT_EQ(setenv("XDG_CONFIG_HOME", temp.dir, 1), 0);
+  Config config(client_config_load(), client_config_close);
+  ASSERT_NE(config, nullptr);
+
+  const char keys[] = {'\x1b', 'x'};
+  const char *input = keys;
+  size_t len = 1;
+  bool pending = false;
+  EXPECT_TRUE(client_config_process(config.get(), &pending, &input, &len));
+  EXPECT_EQ(input, keys + 1);
+  EXPECT_EQ(len, 0u);
+  EXPECT_FALSE(pending);
+}
+
 TEST(Config, ForwardsBackspaceAndFollowingInput) {
   TempConfigDir temp;
   ASSERT_NE(mkdtemp(temp.dir), nullptr);

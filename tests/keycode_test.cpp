@@ -116,6 +116,46 @@ TEST(Keycode, ParsingBasicControlInput) {
   ASSERT_EQ(parse_keycode_input(&len, &it, &code), -1);
 }
 
+TEST(Keycode, ParsesStandaloneEscapeWithoutReadingTrailingByte) {
+  const char input[] = {'\x1b', 'x'};
+  const char *it = input;
+  size_t len = 1;
+  keycode code = {};
+
+  ASSERT_EQ(parse_keycode_input(&len, &it, &code), 0);
+  EXPECT_EQ(code.ascii, '\x1b');
+  EXPECT_EQ(code.modifiers, 0);
+  EXPECT_EQ(it, input + 1);
+  EXPECT_EQ(len, 0u);
+}
+
+TEST(Keycode, RejectsTruncatedCSIWithoutConsumingInput) {
+  const char input[] = "\x1b[27u";
+  for (size_t size = 2; size < sizeof(input) - 1; ++size) {
+    SCOPED_TRACE(size);
+    const char *it = input;
+    size_t len = size;
+    keycode code = {};
+
+    EXPECT_EQ(parse_keycode_input(&len, &it, &code), -1);
+    EXPECT_EQ(it, input);
+    EXPECT_EQ(len, size);
+  }
+}
+
+TEST(Keycode, RejectsOversizedCSIParameters) {
+  for (const std::string input : {"\x1b[1;1;1;1;1;1;1;1;1u",
+                                  "\x1b[27;999999999999999999999u"}) {
+    const char *it = input.data();
+    size_t len = input.size();
+    keycode code = {};
+
+    EXPECT_EQ(parse_keycode_input(&len, &it, &code), -1);
+    EXPECT_EQ(it, input.data());
+    EXPECT_EQ(len, input.size());
+  }
+}
+
 TEST(Keycode, ParsingBasicOptInput) {
   const char *s = "\x1b"
                   "b"
