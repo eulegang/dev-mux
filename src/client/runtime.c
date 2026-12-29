@@ -107,6 +107,7 @@ static void process_render(msg_tlv *msg) {
   static u16 status = 0;
 
   arena_clear(render_arena);
+  arena_push_str(render_arena, "\x1b[?2026h");
 
   RenderHeader header = *(RenderHeader *)(msg->bytes + it);
   it += sizeof(RenderHeader);
@@ -159,6 +160,8 @@ static void process_render(msg_tlv *msg) {
 
     status = header.cursor.status;
   }
+
+  arena_push_str(render_arena, "\x1b[?2026l");
 
   uv_buf_t arena_buf_out = arena_buf(render_arena);
 
