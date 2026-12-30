@@ -27,6 +27,7 @@ uv_write_t client_conn_twrite;
 uv_pipe_t client_conn;
 const char *git_path;
 
+uv_signal_t resize_signal;
 uv_tty_t term_in;
 uv_tty_t term_out;
 uv_write_t term_write_phase;
@@ -81,6 +82,42 @@ static void client_conn_on_write(uv_write_t *write, int status) {
   if (msg) {
     uv_buf_t buf = uv_buf_init((char *)msg, sizeof(*msg) + msg->len);
     uv_write(&client_conn_write, write->handle, &buf, 1, client_conn_on_write);
+  }
+}
+
+static void client_slab_free(uv_write_t *write, int status) {
+  if (status < 0) {
+    syslog(LOG_ERR, "failed to write out file");
+    exit(EXIT_FAILURE);
+  }
+
+  syslog(LOG_INFO, "written message");
+
+  slab_free(write->data);
+}
+
+static void client_send_resize(u16 lines, u16 cols) {
+  static uv_write_t resize_req;
+  msg_tlv *msg = slab_malloc(0x1000);
+  assert(msg);
+  msg->tag = TAG_SESSION_RESIZE;
+  msg->len = sizeof(Resize);
+  Resize *resize = (Resize *)(msg + 1);
+  resize->cols = cols;
+  resize->lines = lines;
+
+  uv_buf_t buf = {.base = (char *)msg, .len = sizeof(msg_tlv) + sizeof(Resize)};
+  resize_req.data = msg;
+
+  uv_write(&resize_req, (uv_stream_t *)&client_conn, &buf, 1, client_slab_free);
+}
+
+static void client_on_resize(uv_signal_t *watcher, int) {
+  uv_tty_t *tty = watcher->data;
+  int cols, rows;
+
+  if (uv_tty_get_winsize(tty, &cols, &rows) == 0) {
+    client_send_resize((u16)rows, (u16)cols);
   }
 }
 
@@ -296,6 +333,13 @@ static void client_on_connect(uv_connect_t *conn, int status) {
   buffer_push_msg(conn_out, TAG_SESSION_JOIN);
   buffer_push_data(conn_out, git_path, strlen(git_path) + 1);
 
+  int rows, cols;
+  if (uv_tty_get_winsize(&term_out, &cols, &rows) == 0) {
+    Resize resize = {.lines = (u16)rows, .cols = (u16)cols};
+    buffer_push_msg(conn_out, TAG_SESSION_RESIZE);
+    buffer_push_data(conn_out, (const char *)&resize, sizeof(resize));
+  }
+
   msg_tlv *msg = buffer_message(conn_out);
   if (msg) {
     syslog(LOG_INFO, "writing message out");
@@ -349,6 +393,11 @@ void client_runtime_start(char *path, const char *repository_root,
     exit(EXIT_FAILURE);
   }
 
+  if (uv_signal_init(uv_default_loop(), &resize_signal) < 0) {
+    syslog(LOG_ERR, "failed to initialize resize signal");
+    exit(EXIT_FAILURE);
+  }
+
   atexit(client_term_mode_reset);
 
   if (uv_tty_set_mode(&term_out, UV_TTY_MODE_RAW) != 0) {
@@ -371,6 +420,9 @@ void client_runtime_start(char *path, const char *repository_root,
 
   uv_read_start((uv_stream_t *)&term_in, client_term_read_alloc_cb,
                 client_term_on_read);
+
+  resize_signal.data = &term_out;
+  uv_signal_start(&resize_signal, client_on_resize, SIGWINCH);
 
   uv_run(uv_default_loop(), UV_RUN_DEFAULT);
 

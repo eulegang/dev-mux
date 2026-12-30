@@ -12,12 +12,41 @@ typedef struct __attribute__((packed)) msg_tlv {
   uint8_t bytes[];
 } msg_tlv;
 
-#define TAG_SESSION_JOIN 0x90
-#define TAG_SESSION_SENDKEYS 0x91
-#define TAG_SESSION_RENDER 0x92
+/************************************
+ * Client Messages
+ ************************************/
 
-#define TAG_SESSION_ERROR 0xA0
+/// Joins a sessions
+/// The content is the string of the working directory of the project we want to
+/// join
+#define TAG_SESSION_JOIN 0x90
+
+/// Sends keys over to to the session
+/// The content is the bytes of the input to be sent to the terminal
+#define TAG_SESSION_SENDKEYS 0x91
+
+/// Resize message
+/// Resizes
+#define TAG_SESSION_RESIZE 0x92
+
+/************************************
+ * Server Replies
+ ************************************/
+
+/// Ok Message (not currently used)
+/// No Payload associated
 #define TAG_SESSION_OK 0xA0
+
+/// Render a Terminal screen
+/// The payload is as follows
+///
+/// RenderHeader
+///   *RenderLineHeader
+#define TAG_SESSION_RENDER 0xA1
+
+/// Error Message
+/// The content is a string
+#define TAG_SESSION_ERROR 0xAF
 
 int session_socket_path(char *buffer, size_t capacity);
 
@@ -56,6 +85,11 @@ typedef struct {
   u16 size;
   char buf[];
 } RenderLineHeader;
+
+typedef struct {
+  u16 lines;
+  u16 cols;
+} Resize;
 
 ssize_t buffer_push_msg(buffer *, uint16_t tag);
 ssize_t buffer_push_data(buffer *, const char *bytes, size_t len);

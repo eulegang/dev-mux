@@ -189,6 +189,10 @@ void session_sendkeys(session *self, const char *buf, u16 len) {
   }
 }
 
+void session_resize(session *self, u16 lines, u16 cols) {
+  termina_screen_resize(self->base, cols, lines);
+}
+
 static void session_on_render(termina_screen *screen,
                               termina_screen_ghostty_render render) {
   session *session = *termina_pty_data((termina_pty *)screen);

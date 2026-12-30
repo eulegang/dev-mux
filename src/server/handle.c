@@ -85,6 +85,14 @@ bool server_handle_process(server_handle *self, server_conn *conn, msg_tlv *msg,
     }
   } break;
 
+  case TAG_SESSION_RESIZE: {
+    session *session = server_state_resolve(self->session);
+    Resize *resize = (Resize *)msg->bytes;
+
+    session_resize(session, resize->lines, resize->cols);
+
+  } break;
+
   default:
     server_handle_send_err(out, "improper message sent");
     syslog(LOG_ERR, "found unhandled tag %#02x", msg->tag);

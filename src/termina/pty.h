@@ -1,7 +1,7 @@
 #pragma once
 
-#define DEFAULT_LINES 65
-#define DEFAULT_COLS 200
+#define DEFAULT_LINES 60
+#define DEFAULT_COLS 80
 
 #include <uv.h>
 

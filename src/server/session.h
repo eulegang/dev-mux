@@ -10,6 +10,7 @@ session *session_init(const char *path);
 void session_deinit(session *);
 
 void session_sendkeys(session *, const char *buf, u16 len);
+void session_resize(session *, u16 lines, u16 cols);
 const char *session_path(session *);
 void session_buffer(session *, buffer *);
 

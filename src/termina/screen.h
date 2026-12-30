@@ -1,6 +1,5 @@
 #pragma once
 
-#include "dalloc/arena.h"
 #include "termina/pty.h"
 #include <ghostty/vt.h>
 #include <uv.h>
