@@ -92,6 +92,7 @@ add_executable(
 	src/server/session.c
 
 	src/client/client.c
+	src/client/term.c
 	src/client/config.c
 	src/client/keycode.c
 	src/client/runtime.c

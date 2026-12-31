@@ -85,7 +85,7 @@ void *slab_malloc(size_t size) {
   }
 }
 
-void slab_buf_free(uv_buf_t *buf) { slab_free(buf->base); }
+void slab_buf_free(const uv_buf_t *buf) { slab_free(buf->base); }
 
 void slab_free(void *buf) {
   if (in_buffer(buf)) {
