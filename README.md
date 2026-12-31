@@ -33,6 +33,14 @@ cmake --build build-sanitized
 ctest --test-dir build-sanitized --output-on-failure
 ```
 
+## Source documentation
+
+If CMake finds Doxygen at configure time, the default build generates the source documentation.
+Graphviz is optional and enables diagrams.
+To generate just the documentation, run `cmake --build build --target docs`.
+
+Open `build/docs/html/index.html` to browse the generated documentation.
+
 ## Run
 
 Start the server in one terminal (or in the background):

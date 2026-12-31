@@ -8,6 +8,8 @@ typedef struct client_config client_config;
 
 /**
  * load a client_config from the home directory.
+ *
+ * @return a loaded client config
  */
 client_config *client_config_load(void);
 

@@ -107,6 +107,17 @@ else()
 endif()
 target_compile_options(dev-mux PRIVATE -Wall -Wextra -Wpedantic)
 
+find_package(Doxygen QUIET OPTIONAL_COMPONENTS dot)
+if(Doxygen_FOUND)
+    set(DOXYGEN_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/docs")
+    set(DOXYGEN_OPTIMIZE_OUTPUT_FOR_C YES)
+    set(DOXYGEN_EXTRACT_ALL YES)
+    set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
+    doxygen_add_docs(docs "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+        ALL
+        COMMENT "Generating dev-mux source documentation")
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     enable_language(CXX)
