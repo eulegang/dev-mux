@@ -208,39 +208,6 @@ bool client_config_process(const client_config *self, bool *pending,
   }
 }
 
-bool client_prefix_filter(const client_config *config, bool *pending,
-                          unsigned char key, unsigned char *output) {
-  if (*pending) {
-    *pending = false;
-    *output = key;
-
-    if (key == config->prefix.ascii)
-      return true;
-
-    if (config->refs[key] != LUA_REFNIL) {
-      syslog(LOG_INFO, "running pmap: %#02x", key);
-
-      lua_rawgeti(config->lua, LUA_REGISTRYINDEX, config->refs[key]);
-
-      if (lua_pcall(config->lua, 0, 0, 0) != LUA_OK) {
-        syslog(LOG_INFO, "failed to call pmap handler: %s",
-               lua_tostring(config->lua, -1));
-        lua_pop(config->lua, 1);
-      }
-
-      return false;
-    }
-
-    return true;
-  }
-  if (key == config->prefix.ascii) {
-    *pending = true;
-    return false;
-  }
-  *output = key;
-  return true;
-}
-
 static int client_config_quit(lua_State *) {
   syslog(LOG_INFO, "trying to quit");
   uv_stop(uv_default_loop());
