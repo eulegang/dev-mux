@@ -4,6 +4,11 @@
 #include <stdbool.h>
 #include <uv.h>
 
+/**
+ * @brief Holds configs for the client side
+ *
+ * @details holds keymaps and prefix key
+ */
 typedef struct client_config client_config;
 
 /**
