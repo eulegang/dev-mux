@@ -94,7 +94,6 @@ add_executable(
 	src/client/client.c
 	src/client/config.c
 	src/client/keycode.c
-	src/client/terminal.c
 	src/client/runtime.c
 )
 
