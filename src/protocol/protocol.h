@@ -91,10 +91,12 @@ typedef struct {
   u16 cols;
 } Resize;
 
+ssize_t buffer_size(buffer *);
 ssize_t buffer_push_msg(buffer *, uint16_t tag);
 ssize_t buffer_push_data(buffer *, const char *bytes, size_t len);
 ssize_t buffer_push_raw(buffer *, const char *bytes, size_t len);
 uv_buf_t buffer_uv(buffer *);
+uv_buf_t msg_uv(msg_tlv *);
 
 msg_tlv *buffer_message(buffer *);
 void buffer_chomp(buffer *);

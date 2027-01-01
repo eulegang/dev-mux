@@ -93,6 +93,7 @@ add_executable(
 
 	src/client/client.c
 	src/client/term.c
+	src/client/conn.c
 	src/client/config.c
 	src/client/keycode.c
 	src/client/runtime.c

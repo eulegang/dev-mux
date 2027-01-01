@@ -1,6 +1,7 @@
 #include "runtime.h"
 
 #include "../protocol/protocol.h"
+#include "client/conn.h"
 #include "client/term.h"
 #include "config.h"
 #include "dalloc/alloc.h"
@@ -14,20 +15,6 @@
 #include <unistd.h>
 #include <uv.h>
 
-uv_connect_t client_conn_connect;
-
-buffer *conn_out;
-buffer *conn_in;
-size_t term_out_len;
-
-uv_write_t client_conn_write;
-uv_write_t client_conn_rwrite;
-uv_write_t client_conn_twrite;
-uv_pipe_t client_conn;
-const char *git_path;
-
-uv_signal_t resize_signal;
-uv_write_t term_write_phase;
 arena_t *render_arena;
 
 char TERM_READ_BUF[1024];
@@ -43,60 +30,13 @@ static void client_close_handle(uv_handle_t *handle, void *) {
   }
 }
 
-static void client_alloc_buffer(uv_handle_t *handle, size_t suggested,
-                                uv_buf_t *buf) {
-  (void)handle;
-  buf->base = malloc(suggested);
-  buf->len = buf->base ? suggested : 0;
-}
-
-static void client_conn_on_close(uv_handle_t *) {
-  buffer_deinit(conn_in);
-  buffer_deinit(conn_out);
-}
-
-static void client_conn_on_write(uv_write_t *write, int status) {
-  if (status < 0) {
-    syslog(LOG_ERR, "failed to write out file");
-    exit(EXIT_FAILURE);
-  }
-
-  syslog(LOG_INFO, "written message");
-
-  buffer_chomp(conn_out);
-
-  msg_tlv *msg = buffer_message(conn_out);
-  if (msg) {
-    uv_buf_t buf = uv_buf_init((char *)msg, sizeof(*msg) + msg->len);
-    uv_write(&client_conn_write, write->handle, &buf, 1, client_conn_on_write);
-  }
-}
-
-static void client_slab_free(uv_write_t *write, int status) {
-  if (status < 0) {
-    syslog(LOG_ERR, "failed to write out file");
-    exit(EXIT_FAILURE);
-  }
-
-  syslog(LOG_INFO, "written message");
-
-  slab_free(write->data);
-}
-
 static void client_send_resize(u16 lines, u16 cols) {
-  static uv_write_t resize_req;
-  msg_tlv *msg = slab_malloc(0x1000);
-  assert(msg);
-  msg->tag = TAG_SESSION_RESIZE;
-  msg->len = sizeof(Resize);
-  Resize *resize = (Resize *)(msg + 1);
-  resize->cols = cols;
-  resize->lines = lines;
+  Resize resize = {
+      .cols = cols,
+      .lines = lines,
+  };
 
-  uv_buf_t buf = {.base = (char *)msg, .len = sizeof(msg_tlv) + sizeof(Resize)};
-  resize_req.data = msg;
-
-  uv_write(&resize_req, (uv_stream_t *)&client_conn, &buf, 1, client_slab_free);
+  assert(client_conn_send(TAG_SESSION_RESIZE, &resize, sizeof(resize)) == 0);
 }
 
 static void process_sendkeys(msg_tlv *msg) {
@@ -172,8 +112,6 @@ static void process_render(msg_tlv *msg) {
 }
 
 static void client_process(msg_tlv *msg) {
-  syslog(LOG_INFO, "msg: %x len: %i", msg->tag, msg->len);
-
   switch (msg->tag) {
   case TAG_SESSION_SENDKEYS:
     process_sendkeys(msg);
@@ -182,47 +120,6 @@ static void client_process(msg_tlv *msg) {
   case TAG_SESSION_RENDER:
     process_render(msg);
     break;
-  }
-}
-
-static void client_conn_on_read(uv_stream_t *stream, ssize_t nread,
-                                const uv_buf_t *buf) {
-  if (nread > 0) {
-    buffer_push_raw(conn_in, buf->base, (size_t)nread);
-  }
-
-  if (buf) {
-    free(buf->base);
-  }
-
-  if (uv_is_closing((uv_handle_t *)stream))
-    return;
-
-  msg_tlv *msg = buffer_message(conn_in);
-  while (msg) {
-    client_process(msg);
-
-    buffer_chomp(conn_in);
-    msg = buffer_message(conn_in);
-  }
-
-  msg = buffer_message(conn_out);
-  if (msg) {
-    uv_buf_t bufs[] = {
-        {.base = (char *)msg, .len = sizeof(msg_tlv) + msg->len}};
-
-    uv_write(&client_conn_rwrite, stream, bufs, 1, client_conn_on_write);
-  }
-
-  if (nread < 0) {
-    if (nread == UV_EOF) {
-      syslog(LOG_INFO, "client disconnected");
-    } else {
-      syslog(LOG_ERR, "connection read error: %s", uv_strerror((int)nread));
-    }
-
-    if (!uv_is_closing((uv_handle_t *)stream))
-      uv_close((uv_handle_t *)stream, client_conn_on_close);
   }
 }
 
@@ -258,18 +155,8 @@ static void client_term_on_read(uv_stream_t *stream, ssize_t nread,
     }
 
     if (count) {
-      buffer_push_msg(conn_out, TAG_SESSION_SENDKEYS);
-      buffer_push_data(conn_out, keys, count);
+      client_conn_send(TAG_SESSION_SENDKEYS, keys, count);
     }
-  }
-
-  msg_tlv *msg = buffer_message(conn_out);
-  if (msg) {
-    uv_buf_t bufs[] = {
-        {.base = (char *)msg, .len = sizeof(msg_tlv) + msg->len}};
-
-    uv_write(&client_conn_twrite, (uv_stream_t *)&client_conn, bufs, 1,
-             client_conn_on_write);
   }
 
   if (nread < 0) {
@@ -280,39 +167,8 @@ static void client_term_on_read(uv_stream_t *stream, ssize_t nread,
     }
 
     if (!uv_is_closing((uv_handle_t *)stream))
-      uv_close((uv_handle_t *)stream, client_conn_on_close);
+      uv_close((uv_handle_t *)stream, NULL);
   }
-}
-
-static void client_on_connect(uv_connect_t *conn, int status) {
-  const char *path = (const char *)conn->data;
-
-  if (status < 0) {
-    syslog(LOG_ERR, "failed to connect to %s", path);
-    exit(EXIT_FAILURE);
-  }
-
-  syslog(LOG_INFO, "Pushing declare message");
-  buffer_push_msg(conn_out, TAG_SESSION_JOIN);
-  buffer_push_data(conn_out, git_path, strlen(git_path) + 1);
-
-  int rows, cols;
-  if (client_term_size(&rows, &cols) == 0) {
-    Resize resize = {.lines = (u16)rows, .cols = (u16)cols};
-    buffer_push_msg(conn_out, TAG_SESSION_RESIZE);
-    buffer_push_data(conn_out, (const char *)&resize, sizeof(resize));
-  }
-
-  msg_tlv *msg = buffer_message(conn_out);
-  if (msg) {
-    syslog(LOG_INFO, "writing message out");
-    uv_buf_t buf = uv_buf_init((char *)msg, sizeof(*msg) + msg->len);
-    uv_write(&client_conn_write, conn->handle, &buf, 1, client_conn_on_write);
-  } else {
-    syslog(LOG_ERR, "no message to send");
-  }
-
-  uv_read_start(conn->handle, client_alloc_buffer, client_conn_on_read);
 }
 
 static void client_term_mode_reset() {
@@ -327,46 +183,33 @@ void client_runtime_start(char *path, const char *repository_root,
                           const client_config *config) {
   slab_init();
 
-  git_path = repository_root;
+  uv_loop_t *loop = uv_default_loop();
+
   runtime_config = config;
   prefix_pending = false;
-
-  conn_out = buffer_init(4096);
-  conn_in = buffer_init(4096);
-
-  assert(conn_out);
-  assert(conn_in);
 
   render_arena = arena_init(1);
   assert(render_arena);
 
-  if (uv_pipe_init(uv_default_loop(), &client_conn, 0) < 0) {
-    syslog(LOG_ERR, "failed to initialize uv socket");
+  if (client_conn_init(loop) < 0) {
     exit(EXIT_FAILURE);
   }
-
-  if (client_term_init(uv_default_loop()) < 0) {
-    exit(EXIT_FAILURE);
-  }
-
-  if (uv_signal_init(uv_default_loop(), &resize_signal) < 0) {
-    syslog(LOG_ERR, "failed to initialize resize signal");
+  if (client_term_init(loop) < 0) {
     exit(EXIT_FAILURE);
   }
 
   atexit(client_term_mode_reset);
 
-  client_conn_connect.data = path;
-  uv_pipe_connect(&client_conn_connect, &client_conn, path, client_on_connect);
+  client_conn_connect(path, repository_root, client_process);
 
-  uv_buf_t bufs = {.base = "\x1b[?1049h\x1b[2J\x1b[H",
-                   .len = sizeof("\x1b[?1049h\x1b[2J\x1b[H") - 1};
+  const char term_reset[] = "\x1b[?1049h\x1b[2J\x1b[H";
+  uv_buf_t buf = uv_buf_init((void *)term_reset, sizeof(term_reset) - 1);
 
-  client_term_write(bufs);
+  client_term_write(buf);
   client_term_read(client_term_on_read);
   client_term_on_resize(client_send_resize);
 
-  uv_run(uv_default_loop(), UV_RUN_DEFAULT);
+  uv_run(loop, UV_RUN_DEFAULT);
 
-  uv_walk(uv_default_loop(), client_close_handle, NULL);
+  uv_walk(loop, client_close_handle, NULL);
 }

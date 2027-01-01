@@ -81,7 +81,8 @@ buffer *buffer_init(uint16_t cap) {
     return NULL;
   }
 
-  *self = (buffer){.cap = cap, .last_msg = SIZE_MAX, .span = span, .buffer = base};
+  *self =
+      (buffer){.cap = cap, .last_msg = SIZE_MAX, .span = span, .buffer = base};
   return self;
 }
 
@@ -92,9 +93,7 @@ void buffer_deinit(buffer *self) {
   }
 }
 
-static char *buffer_head(buffer *self) {
-  return self->buffer + self->head;
-}
+static char *buffer_head(buffer *self) { return self->buffer + self->head; }
 
 msg_tlv *buffer_message(buffer *self) {
   if (self->len < sizeof(msg_tlv)) {
@@ -172,5 +171,11 @@ ssize_t buffer_push_raw(buffer *self, const char *bytes, size_t len) {
 }
 
 uv_buf_t buffer_uv(buffer *self) {
-  return (uv_buf_t){.base = buffer_head(self), .len = self->len};
+  return uv_buf_init(buffer_head(self), self->len);
 }
+
+uv_buf_t msg_uv(msg_tlv *msg) {
+  return uv_buf_init((void *)msg, sizeof(msg_tlv) + msg->len);
+}
+
+ssize_t buffer_size(buffer *self) { return self->len; }
